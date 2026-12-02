@@ -1,0 +1,167 @@
+package ru.sonnyritm.app.data.local
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Relation
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Entity(
+    tableName = "sleep_nights",
+    indices = [Index(value = ["nightDate"], unique = true)],
+)
+data class SleepNightEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val nightDate: String,
+    val bedTime: Long,
+    val wakeTime: Long,
+    val lastActivity: Long?,
+    val inactivityMinutes: Int,
+    val estimatedSleepMinutes: Int?,
+    val awakenings: Int,
+    val confidence: String,
+    val source: String,
+    val note: String,
+)
+
+@Entity(
+    tableName = "sleep_intervals",
+    foreignKeys = [
+        ForeignKey(
+            entity = SleepNightEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["nightId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [Index("nightId")],
+)
+data class SleepIntervalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val nightId: Long,
+    val start: Long,
+    val end: Long,
+)
+
+data class SleepNightWithIntervals(
+    @androidx.room.Embedded val night: SleepNightEntity,
+    @Relation(parentColumn = "id", entityColumn = "nightId")
+    val intervals: List<SleepIntervalEntity>,
+)
+
+@Entity(tableName = "alarms")
+data class AlarmEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val hour: Int,
+    val minute: Int,
+    val label: String,
+    val daysMask: Int,
+    val soundKey: String,
+    val volume: Float,
+    val vibrate: Boolean,
+    val gradual: Boolean,
+    val windowMinutes: Int,
+    val enabled: Boolean,
+    val repeatWeekly: Boolean,
+    val snoozeMinutes: Int,
+    val lastTriggered: Long?,
+)
+
+@Entity(tableName = "wellbeing")
+data class WellbeingEntity(
+    @PrimaryKey val date: String,
+    val score: Int,
+    val note: String,
+)
+
+@Dao
+abstract class SleepDao {
+    @Transaction
+    @Query("SELECT * FROM sleep_nights ORDER BY nightDate DESC")
+    abstract fun observeNights(): Flow<List<SleepNightWithIntervals>>
+
+    @Transaction
+    @Query("SELECT * FROM sleep_nights ORDER BY nightDate DESC LIMIT 1")
+    abstract fun observeLastNight(): Flow<SleepNightWithIntervals?>
+
+    @Transaction
+    @Query("SELECT * FROM sleep_nights WHERE nightDate = :date LIMIT 1")
+    abstract suspend fun getNight(date: String): SleepNightWithIntervals?
+
+    @Transaction
+    @Query("SELECT * FROM sleep_nights WHERE nightDate BETWEEN :from AND :to ORDER BY nightDate")
+    abstract suspend fun getNights(from: String, to: String): List<SleepNightWithIntervals>
+
+    @Transaction
+    @Query("SELECT * FROM sleep_nights ORDER BY nightDate DESC LIMIT 1")
+    abstract suspend fun getLastNight(): SleepNightWithIntervals?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertNight(night: SleepNightEntity): Long
+
+    @Insert
+    abstract suspend fun insertIntervals(intervals: List<SleepIntervalEntity>)
+
+    @Query("DELETE FROM sleep_nights WHERE id = :id")
+    abstract suspend fun deleteNight(id: Long)
+
+    @Query("UPDATE sleep_nights SET bedTime = :bed, wakeTime = :wake, source = 'MANUAL' WHERE id = :id")
+    abstract suspend fun updateTimes(id: Long, bed: Long, wake: Long)
+
+    @Transaction
+    open suspend fun saveNight(night: SleepNightEntity, intervals: List<SleepIntervalEntity>): Long {
+        val id = insertNight(night)
+        insertIntervals(intervals.map { it.copy(nightId = id) })
+        return id
+    }
+}
+
+@Dao
+interface AlarmDao {
+    @Query("SELECT * FROM alarms ORDER BY hour, minute")
+    fun observeAlarms(): Flow<List<AlarmEntity>>
+
+    @Query("SELECT * FROM alarms ORDER BY hour, minute")
+    suspend fun getAll(): List<AlarmEntity>
+
+    @Query("SELECT * FROM alarms WHERE id = :id")
+    suspend fun getById(id: Long): AlarmEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(alarm: AlarmEntity): Long
+
+    @Update
+    suspend fun update(alarm: AlarmEntity)
+
+    @Query("DELETE FROM alarms WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("UPDATE alarms SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    @Query("UPDATE alarms SET lastTriggered = :at WHERE id = :id")
+    suspend fun markTriggered(id: Long, at: Long)
+}
+
+@Dao
+interface WellbeingDao {
+    @Query("SELECT * FROM wellbeing ORDER BY date DESC")
+    fun observeAll(): Flow<List<WellbeingEntity>>
+
+    @Query("SELECT * FROM wellbeing WHERE date = :date")
+    suspend fun get(date: String): WellbeingEntity?
+
+    @Query("SELECT * FROM wellbeing WHERE date BETWEEN :from AND :to")
+    suspend fun getBetween(from: String, to: String): List<WellbeingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(wellbeing: WellbeingEntity)
+}

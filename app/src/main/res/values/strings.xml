@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Сонный Ритм</string>
+    <string name="slogan">Просыпайся мягче. Начинай день лучше</string>
+    <string name="alarm_channel_name">Будильники</string>
+    <string name="alarm_channel_description">Точные будильники и утренние напоминания</string>
+    <string name="sleep_channel_name">Сон</string>
+    <string name="sleep_channel_description">Итоги ночи и напоминания</string>
+</resources>

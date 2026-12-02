@@ -1,0 +1,45 @@
+package ru.sonnyritm.app.domain.repository
+
+import kotlinx.coroutines.flow.Flow
+import ru.sonnyritm.app.domain.model.Alarm
+import ru.sonnyritm.app.domain.model.SleepNight
+import ru.sonnyritm.app.domain.model.SleepStats
+import ru.sonnyritm.app.domain.model.Wellbeing
+import java.time.Instant
+import java.time.LocalDate
+
+interface SleepRepository {
+    fun observeNights(): Flow<List<SleepNight>>
+    fun observeLastNight(): Flow<SleepNight?>
+    suspend fun getLastNight(): SleepNight?
+    suspend fun saveNight(night: SleepNight): Long
+    suspend fun deleteNight(id: Long)
+    suspend fun updateNightTimes(id: Long, bedTime: Instant, wakeTime: Instant)
+    suspend fun calculateStats(from: LocalDate, to: LocalDate): SleepStats
+}
+
+interface AlarmRepository {
+    fun observeAlarms(): Flow<List<Alarm>>
+    suspend fun getAlarms(): List<Alarm>
+    suspend fun getAlarm(id: Long): Alarm?
+    suspend fun saveAlarm(alarm: Alarm): Long
+    suspend fun deleteAlarm(id: Long)
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+    suspend fun markTriggered(id: Long, at: Instant)
+}
+
+interface WellbeingRepository {
+    fun observeAll(): Flow<List<Wellbeing>>
+    suspend fun get(date: LocalDate): Wellbeing?
+    suspend fun save(wellbeing: Wellbeing)
+}
+
+interface SettingsRepository {
+    val settings: Flow<ru.sonnyritm.app.domain.model.UserSettings>
+    suspend fun update(transform: (ru.sonnyritm.app.domain.model.UserSettings) -> ru.sonnyritm.app.domain.model.UserSettings)
+}
+
+interface HealthConnectRepository {
+    suspend fun availability(): ru.sonnyritm.app.domain.model.HealthAvailability
+    suspend fun importLastNight(): ru.sonnyritm.app.domain.model.HealthSleepImport?
+}

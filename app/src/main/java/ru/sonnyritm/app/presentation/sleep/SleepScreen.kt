@@ -1,0 +1,268 @@
+package ru.sonnyritm.app.presentation.sleep
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import ru.sonnyritm.app.core.design.AppBackground
+import ru.sonnyritm.app.core.design.EmptyState
+import ru.sonnyritm.app.core.design.GlassCard
+import ru.sonnyritm.app.core.design.InfoLine
+import ru.sonnyritm.app.core.design.Orange
+import ru.sonnyritm.app.core.design.Pill
+import ru.sonnyritm.app.core.design.PrimaryButton
+import ru.sonnyritm.app.core.design.ScreenHeader
+import ru.sonnyritm.app.core.design.SecondaryButton
+import ru.sonnyritm.app.core.design.SectionTitle
+import ru.sonnyritm.app.core.design.Sky
+import ru.sonnyritm.app.core.design.TextPrimary
+import ru.sonnyritm.app.core.design.TextSecondary
+import ru.sonnyritm.app.core.design.Violet
+import ru.sonnyritm.app.core.design.formatClock
+import ru.sonnyritm.app.core.design.formatDate
+import ru.sonnyritm.app.core.design.formatMinutes
+import ru.sonnyritm.app.presentation.AppUiState
+import java.time.Instant
+
+@Composable
+fun SleepScreen(
+    state: AppUiState,
+    onRefreshPermissions: () -> Unit,
+    onStartManual: () -> Unit,
+    onFinishManual: () -> Unit,
+    onDetect: () -> Unit,
+    onEditNight: (Long, String, String) -> Unit,
+    onHistory: () -> Unit,
+    onPermissions: () -> Unit,
+) {
+    var editNight by remember { mutableStateOf(false) }
+    val night = state.lastNight
+    val manualStarted = state.settings.manualSleepStartedAt?.let(Instant::ofEpochMilli)
+    AppBackground {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item {
+                Column(Modifier.statusBarsPadding()) {
+                    ScreenHeader("Сон", "Как прошла ночь", trailing = {
+                        IconButton(onClick = onHistory) {
+                            Icon(Icons.Rounded.History, "История", tint = TextSecondary)
+                        }
+                    })
+                }
+            }
+            item {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.LockOpen, null, tint = if (state.permissions.usageAccess) Sky else Orange)
+                            Spacer(Modifier.size(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (state.permissions.usageAccess) "Доступ к статистике включён" else "Нужен доступ к статистике",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    "События включения и выключения экрана помогают оценить ночной отдых. Другие приложения не анализируются.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        if (!state.permissions.usageAccess) {
+                            PrimaryButton("Разрешить доступ", Modifier.fillMaxWidth(), onClick = onPermissions)
+                        } else {
+                            SecondaryButton("Проверить разрешение", Modifier.fillMaxWidth(), icon = Icons.Rounded.Refresh) {
+                                onRefreshPermissions()
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column {
+                        SectionTitle("Автоматическая оценка")
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Приложение разделяет ночь на отдельные интервалы неактивности экрана. Ночные включения телефона не склеиваются в один непрерывный сон.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        PrimaryButton(
+                            if (state.busy) "Анализируем…" else "Проверить прошедшую ночь",
+                            Modifier.fillMaxWidth(),
+                            icon = Icons.Rounded.Refresh,
+                            enabled = state.permissions.usageAccess && !state.busy,
+                            onClick = onDetect,
+                        )
+                        if (!state.settings.useAutomaticTracking) {
+                            Spacer(Modifier.height(8.dp))
+                            Text("Автоматический режим отключён в профиле.", style = MaterialTheme.typography.labelMedium, color = Orange)
+                        }
+                    }
+                }
+            }
+
+            item {
+                GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF201C40).copy(alpha = 0.9f)) {
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            SectionTitle("Ручной режим")
+                            Pill("резервный", Orange)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Если доступ к статистике недоступен, отметьте начало отдыха и пробуждение вручную. Эти данные честно помечаются как ручные.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        if (manualStarted != null) {
+                            Text("Начало: ${formatClock(manualStarted)}", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Spacer(Modifier.height(10.dp))
+                            PrimaryButton("Я проснулся", Modifier.fillMaxWidth(), icon = Icons.Rounded.Stop, onClick = onFinishManual)
+                        } else {
+                            SecondaryButton("Отметить начало сна", Modifier.fillMaxWidth(), icon = Icons.Rounded.PlayArrow) {
+                                onStartManual()
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                if (night == null) {
+                    EmptyState(
+                        "Ночь ещё не записана",
+                        "Предоставьте доступ к статистике или отметьте сон вручную. После пробуждения здесь появится история интервалов.",
+                        Icons.Rounded.Bedtime,
+                    )
+                } else {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column {
+                                    Text("Последняя ночь", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                    Text(formatDate(night.date), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                }
+                                IconButton(onClick = { editNight = true }) {
+                                    Icon(Icons.Rounded.Edit, "Исправить время", tint = TextSecondary)
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                formatMinutes(night.estimatedSleepMinutes),
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = TextPrimary,
+                            )
+                            Text("приблизительная продолжительность", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                            Spacer(Modifier.height(14.dp))
+                            InfoLine("Последняя активность", formatClock(night.lastActivity ?: night.bedTime))
+                            Spacer(Modifier.height(7.dp))
+                            InfoLine("Начало неактивности", formatClock(night.bedTime))
+                            Spacer(Modifier.height(7.dp))
+                            InfoLine("Пробуждение", formatClock(night.wakeTime))
+                            Spacer(Modifier.height(7.dp))
+                            InfoLine("Неактивность экрана", formatMinutes(night.inactivityMinutes))
+                            Spacer(Modifier.height(7.dp))
+                            InfoLine("Ночные пробуждения", night.awakenings.toString())
+                            Spacer(Modifier.height(7.dp))
+                            InfoLine("Источник", when (night.source.name) {
+                                "AUTO" -> "автоматически"
+                                "HEALTH_CONNECT" -> "Health Connect"
+                                else -> "вручную"
+                            })
+                            Spacer(Modifier.height(14.dp))
+                            Text("Интервалы", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Spacer(Modifier.height(6.dp))
+                            night.intervals.forEach { interval ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text("${formatClock(interval.start)} — ${formatClock(interval.end)}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                    Text(formatMinutes(interval.minutes), style = MaterialTheme.typography.labelMedium, color = Sky)
+                                }
+                            }
+                            if (night.note.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(night.note, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(20.dp).navigationBarsPadding()) }
+        }
+    }
+    if (editNight && night != null) {
+        var bed by remember { mutableStateOf(formatClock(night.bedTime)) }
+        var wake by remember { mutableStateOf(formatClock(night.wakeTime)) }
+        AlertDialog(
+            onDismissRequest = { editNight = false },
+            title = { Text("Исправить время сна") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Введите время в формате ЧЧ:ММ. Это ручная правка.", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(value = bed, onValueChange = { bed = it }, label = { Text("Засыпание") }, singleLine = true)
+                    OutlinedTextField(value = wake, onValueChange = { wake = it }, label = { Text("Пробуждение") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onEditNight(night.id, bed, wake)
+                    editNight = false
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { editNight = false }) { Text("Отмена") } },
+        )
+    }
+}
