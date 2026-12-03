@@ -20,6 +20,12 @@
 - Coroutines, Flow, AlarmManager, UsageStatsManager
 - minSdk 26, targetSdk 36, compileSdk 37
 
+## Скачать приложение
+
+Последняя стабильная сборка: [Sleep Rhythm v1.0.1 — app-release.apk](https://github.com/orlovga56-sudo/sonny-ritm-android/releases/latest/download/app-release.apk).
+
+История версий и дата публикации доступны на странице [GitHub Releases](https://github.com/orlovga56-sudo/sonny-ritm-android/releases).
+
 ## Сборка
 
 Требования: JDK 17, Android SDK (platform 37, build-tools 36+), Gradle 9.x.
