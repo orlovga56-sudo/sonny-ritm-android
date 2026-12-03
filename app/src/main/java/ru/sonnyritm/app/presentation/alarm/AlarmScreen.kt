@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
@@ -249,6 +250,12 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
     var snooze by remember { mutableStateOf(initial.snoozeMinutes) }
     var valid by remember { mutableStateOf(true) }
     val context = LocalContext.current
+    val deviceAlarmVolume by remember {
+        val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as? AudioManager
+        val current = am?.getStreamVolume(AudioManager.STREAM_ALARM) ?: 0
+        val max = am?.getStreamMaxVolume(AudioManager.STREAM_ALARM) ?: 1
+        mutableStateOf(if (max > 0) current.toFloat() / max else 0f)
+    }
     var previewPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
 
@@ -388,6 +395,13 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                 }
                 Text("Громкость ${(volume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 Slider(value = volume, onValueChange = { volume = it }, valueRange = 0.2f..1f)
+                if (deviceAlarmVolume < 0.3f) {
+                    Text(
+                        "Системная громкость будильника низкая (${(deviceAlarmVolume * 100).toInt()}%). Поднимите её — приложение не меняет системную громкость само.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Orange,
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Мягкое пробуждение", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Switch(
