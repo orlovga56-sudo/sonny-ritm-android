@@ -85,6 +85,8 @@ class AlarmActiveActivity : ComponentActivity() {
         val snoozeMinutes = intent.getIntExtra("snoozeMinutes", 10)
         val hour = intent.getIntExtra("hour", LocalTime.now().hour)
         val minute = intent.getIntExtra("minute", LocalTime.now().minute)
+        val wakeMinutes = intent.getIntExtra("wakeMinutes", 0)
+        val startAlarmFull = intent.getBooleanExtra("startFull", true)
 
         if (!AlarmService.isRunning) {
             val service = Intent(this, AlarmService::class.java).apply {
@@ -97,7 +99,9 @@ class AlarmActiveActivity : ComponentActivity() {
                 putExtra("vibrate", vibrate)
                 putExtra("hour", hour)
                 putExtra("minute", minute)
+                putExtra("wakeMinutes", wakeMinutes)
                 putExtra("snoozeMinutes", snoozeMinutes)
+                putExtra("startFull", startAlarmFull)
             }
             startForegroundService(service)
         }
@@ -123,6 +127,7 @@ class AlarmActiveActivity : ComponentActivity() {
                             soundKey = soundKey,
                             volume = volume,
                             gradual = gradual,
+                            windowMinutes = wakeMinutes,
                             vibrate = vibrate,
                             snoozeMinutes = snoozeMinutes,
                         )

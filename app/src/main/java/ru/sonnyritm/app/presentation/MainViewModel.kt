@@ -1,6 +1,7 @@
 package ru.sonnyritm.app.presentation
 
 import android.app.Application
+import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.sonnyritm.app.SleepRhythmApp
+import ru.sonnyritm.app.core.alarm.AlarmService
 import ru.sonnyritm.app.core.permissions.PermissionHelper
 import ru.sonnyritm.app.core.permissions.PermissionState
 import ru.sonnyritm.app.domain.model.Alarm
@@ -181,6 +183,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val id = container.alarmRepository.saveAlarm(alarm)
             val saved = alarm.copy(id = if (id > 0) id else alarm.id)
             val outcome = container.alarmScheduler.schedule(saved)
+            if (!saved.enabled) stopAlarmPlayback()
             _ui.update { it.copy(message = outcome.warning ?: "Будильник сохранён") }
         }
     }
@@ -189,6 +192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.alarmScheduler.cancel(id)
             container.alarmRepository.deleteAlarm(id)
+            stopAlarmPlayback()
         }
     }
 
@@ -201,8 +205,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (outcome.warning != null) _ui.update { it.copy(message = outcome.warning) }
             } else {
                 container.alarmScheduler.cancel(alarm.id)
+                stopAlarmPlayback()
             }
         }
+    }
+
+    private fun stopAlarmPlayback() {
+        val appContext = getApplication<Application>()
+        appContext.stopService(Intent(appContext, AlarmService::class.java))
     }
 
     fun saveWellbeing(score: Int, note: String = "") {

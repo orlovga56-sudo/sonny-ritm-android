@@ -14,6 +14,7 @@ class AlarmReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_FIRE = "ru.sonnyritm.app.ALARM_FIRE"
         const val ACTION_SNOOZE_FIRE = "ru.sonnyritm.app.ALARM_SNOOZE_FIRE"
+        const val ACTION_WAKE = "ru.sonnyritm.app.ALARM_WAKE"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -21,6 +22,10 @@ class AlarmReceiver : BroadcastReceiver() {
         val app = context.applicationContext as SleepRhythmApp
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                if (intent.action == ACTION_WAKE) {
+                    startService(context, intent)
+                    return@launch
+                }
                 if (intent.action == ACTION_SNOOZE_FIRE) {
                     startService(context, intent)
                     return@launch
@@ -40,7 +45,9 @@ class AlarmReceiver : BroadcastReceiver() {
                     putExtra("vibrate", alarm.vibrate)
                     putExtra("hour", alarm.hour)
                     putExtra("minute", alarm.minute)
+                    putExtra("wakeMinutes", alarm.windowMinutes)
                     putExtra("snoozeMinutes", alarm.snoozeMinutes)
+                    putExtra("startFull", true)
                 }
                 try {
                     ContextCompat.startForegroundService(context, serviceIntent)
@@ -69,7 +76,9 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra("vibrate", intent.getBooleanExtra("vibrate", true))
             putExtra("hour", intent.getIntExtra("hour", 7))
             putExtra("minute", intent.getIntExtra("minute", 0))
+            putExtra("wakeMinutes", intent.getIntExtra("wakeMinutes", 0))
             putExtra("snoozeMinutes", intent.getIntExtra("snoozeMinutes", 10))
+            putExtra("startFull", intent.action != AlarmReceiver.ACTION_WAKE)
         }
         try {
             ContextCompat.startForegroundService(context, serviceIntent)

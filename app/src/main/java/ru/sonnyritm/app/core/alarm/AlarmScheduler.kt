@@ -36,6 +36,16 @@ class AlarmScheduler(private val context: Context) {
         } else {
             manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger.toEpochMilli(), operation)
         }
+        if (alarm.enabled && alarm.gradual && alarm.windowMinutes > 0) {
+            val wakeTrigger = trigger.minusSeconds(alarm.windowMinutes * 60L)
+            if (wakeTrigger.isAfter(now)) {
+                manager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    wakeTrigger.toEpochMilli(),
+                    wakePendingIntent(alarm, wakeTrigger),
+                )
+            }
+        }
         return ScheduleOutcome(
             triggerAt = trigger,
             exact = exact,
@@ -52,6 +62,33 @@ class AlarmScheduler(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         manager.cancel(pi)
+        val wakeIntent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_WAKE)
+        val wakePi = PendingIntent.getBroadcast(
+            context,
+            alarmId.toInt(),
+            wakeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        manager.cancel(wakePi)
+    }
+
+    private fun wakePendingIntent(alarm: Alarm, trigger: Instant): PendingIntent {
+        val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_WAKE)
+        intent.putExtra("alarmId", alarm.id)
+        intent.putExtra("label", alarm.label)
+        intent.putExtra("soundKey", alarm.soundKey)
+        intent.putExtra("volume", alarm.volume)
+        intent.putExtra("vibrate", alarm.vibrate)
+        intent.putExtra("hour", alarm.hour)
+        intent.putExtra("minute", alarm.minute)
+        intent.putExtra("wakeMinutes", alarm.windowMinutes)
+        intent.putExtra("snoozeMinutes", alarm.snoozeMinutes)
+        return PendingIntent.getBroadcast(
+            context,
+            alarm.id.toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     fun scheduleSnooze(alarm: Alarm, minutes: Int, now: Instant = Instant.now()) {
@@ -96,7 +133,7 @@ class AlarmScheduler(private val context: Context) {
         )
     }
 
-    private fun showIntent(alarm: Alarm, trigger: Instant): PendingIntent {
+    private fun showIntent(alarm: Alarm, trigger: Instant, startFull: Boolean = true): PendingIntent {
         val intent = Intent(context, AlarmActiveActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("alarmId", alarm.id)
@@ -106,6 +143,8 @@ class AlarmScheduler(private val context: Context) {
             putExtra("gradual", alarm.gradual)
             putExtra("vibrate", alarm.vibrate)
             putExtra("snoozeMinutes", alarm.snoozeMinutes)
+            putExtra("wakeMinutes", alarm.windowMinutes)
+            putExtra("startFull", startFull)
         }
         return PendingIntent.getActivity(
             context,

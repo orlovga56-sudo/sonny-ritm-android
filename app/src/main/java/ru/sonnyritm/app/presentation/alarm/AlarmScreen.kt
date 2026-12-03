@@ -52,6 +52,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import ru.sonnyritm.app.R
 import ru.sonnyritm.app.core.design.AppBackground
 import ru.sonnyritm.app.core.design.EmptyState
@@ -103,7 +106,7 @@ fun AlarmScreen(
                         Text("Точное время и мягкое пробуждение", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                     }
                     IconButton(
-                        onClick = { editing = Alarm(hour = 7, minute = 0) },
+                        onClick = { editing = Alarm(hour = 7, minute = 0, windowMinutes = 10, gradual = true) },
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
                             .background(Violet.copy(alpha = 0.16f)),
@@ -133,7 +136,7 @@ fun AlarmScreen(
                 }
                 item {
                     PrimaryButton("Создать будильник", Modifier.fillMaxWidth(), icon = Icons.Rounded.Add) {
-                        editing = Alarm(hour = 7, minute = 0)
+                        editing = Alarm(hour = 7, minute = 0, windowMinutes = 10, gradual = true)
                     }
                 }
             } else {
@@ -149,7 +152,7 @@ fun AlarmScreen(
                 }
                 item {
                     PrimaryButton("Добавить будильник", Modifier.fillMaxWidth(), icon = Icons.Rounded.Add) {
-                        editing = Alarm(hour = 7, minute = 0)
+                        editing = Alarm(hour = 7, minute = 0, windowMinutes = 10, gradual = true)
                     }
                 }
             }
@@ -241,6 +244,7 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
     var vibrate by remember { mutableStateOf(initial.vibrate) }
     var gradual by remember { mutableStateOf(initial.gradual) }
     var window by remember { mutableStateOf(initial.windowMinutes) }
+    var testMode by remember { mutableStateOf(false) }
     var repeat by remember { mutableStateOf(initial.repeatWeekly) }
     var snooze by remember { mutableStateOf(initial.snoozeMinutes) }
     var valid by remember { mutableStateOf(true) }
@@ -254,6 +258,7 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
         mp?.let {
             try { it.stop() } catch (_: Exception) {}
             try { it.release() } catch (_: Exception) {}
+            Log.d("AlarmScreen", "preview stopped")
         }
     }
 
@@ -269,6 +274,7 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
             MediaPlayer.create(context, resId)
         } catch (e: Exception) {
             e.printStackTrace()
+            Log.e("AlarmScreen", "preview create failed key=$key", e)
             null
         }
         if (mp == null) {
@@ -276,18 +282,40 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
             return
         }
         try {
-            mp.isLooping = true
+            mp.isLooping = !testMode
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
-            mp.setVolume(0.5f, 0.5f)
+            if (testMode) {
+                val handler = Handler(Looper.getMainLooper())
+                val start = 0.05f
+                val target = volume
+                val totalMs = 12_000L
+                val startAt = android.os.SystemClock.elapsedRealtime()
+                val step = object : Runnable {
+                    private var ticks = 0
+                    override fun run() {
+                        val progress = ((android.os.SystemClock.elapsedRealtime() - startAt) / totalMs.toFloat()).coerceIn(0f, 1f)
+                        val v = (start + (target - start) * progress).coerceIn(start, target)
+                        mp.setVolume(v, v)
+                        ticks++
+                        if (ticks % 5 == 0) Log.d("AlarmScreen", "testRamp volume=${"%.2f".format(v)} progress=${"%.2f".format(progress)}")
+                        if (progress < 1f) handler.postDelayed(this, 200) else mp.setVolume(target, target)
+                    }
+                }
+                handler.post(step)
+            } else {
+                mp.setVolume(0.5f, 0.5f)
+            }
             mp.start()
             previewPlayer = mp
+            Log.d("AlarmScreen", "preview started key=$key isPlaying=${mp.isPlaying}")
         } catch (e: Exception) {
             try { mp.release() } catch (_: Exception) {}
+            Log.e("AlarmScreen", "preview start failed key=$key", e)
             previewError = "Не удалось воспроизвести звук «${soundNames.firstOrNull { it.first == key }?.second ?: key}». Попробуйте другой звук."
         }
     }
@@ -305,8 +333,8 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
         text = {
             Column(
                 Modifier
-                    .verticalScroll(rememberScrollState())
-                    .height(520.dp),
+                    .height(520.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 OutlinedTextField(
@@ -361,23 +389,47 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                 Text("Громкость ${(volume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 Slider(value = volume, onValueChange = { volume = it }, valueRange = 0.2f..1f)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Постепенное увеличение", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = gradual, onCheckedChange = { gradual = it })
+                    Text("Мягкое пробуждение", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = gradual,
+                        onCheckedChange = {
+                            gradual = it
+                            if (it && window <= 0) window = 10
+                        },
+                    )
+                }
+                Text(
+                    if (gradual && window > 0) "Звук начнёт тихо и будет нарастать в течение выбранного окна" else "Пробуждение отключено",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+                Text("Длительность мягкого пробуждения", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(0, 5, 10, 20, 30).forEach { w ->
+                        FilterChip(selected = window == w, onClick = { window = w }, label = { Text(if (w == 0) "Выкл" else "$w мин", style = MaterialTheme.typography.labelMedium) })
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Тестовый режим", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = testMode,
+                        onCheckedChange = {
+                            testMode = it
+                            if (it) stopPreview()
+                        },
+                    )
+                }
+                if (testMode) {
+                    Text("Тест: громкость за 12 секунд вырастет с минимума до выбранной", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Вибрация", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = vibrate, onCheckedChange = { vibrate = it })
                 }
-                Text("Окно раннего пробуждения", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(0, 15, 30, 45).forEach { w ->
-                        FilterChip(selected = window == w, onClick = { window = w }, label = { Text(if (w == 0) "Выкл" else "$w мин", style = MaterialTheme.typography.labelMedium) })
-                    }
-                }
                 Text("Отложить на ${snooze} мин", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 Slider(value = snooze.toFloat(), onValueChange = { snooze = it.toInt() }, valueRange = 5f..30f, steps = 4)
                 Text(
-                    "Раннее пробуждение без надёжных данных не используется: будильник сработает в заданное время.",
+                    "Пробуждение настраивается вручную и не опирается на данные фаз сна без достоверной базы.",
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                 )

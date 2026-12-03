@@ -70,6 +70,7 @@ object NotificationHelper {
         val snooze = Intent(context, AlarmActionReceiver::class.java).setAction(AlarmActionReceiver.ACTION_SNOOZE)
             .putExtra("alarmId", alarm.id)
             .putExtra("snoozeMinutes", alarm.snoozeMinutes)
+            .putExtra("wakeMinutes", alarm.windowMinutes)
         val snoozePi = PendingIntent.getBroadcast(
             context,
             alarm.id.toInt() + 200,
