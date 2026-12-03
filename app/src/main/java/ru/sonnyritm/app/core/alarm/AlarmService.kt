@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import ru.sonnyritm.app.R
 import ru.sonnyritm.app.core.notifications.NotificationHelper
@@ -84,25 +85,41 @@ class AlarmService : Service() {
 
     private fun startPlayback(model: Alarm) {
         player?.release()
+        player = null
         val resId = when (model.soundKey) {
             "soft_rain" -> R.raw.soft_rain
             "morning_bells" -> R.raw.morning_bells
             else -> R.raw.dawn_light
         }
-        player = MediaPlayer.create(this, resId)?.apply {
-            isLooping = true
-            setAudioAttributes(
+        val created = try {
+            MediaPlayer.create(this, resId)
+        } catch (e: Exception) {
+            Log.e("AlarmService", "MediaPlayer.create failed for soundKey=${model.soundKey}", e)
+            null
+        }
+        Log.d("AlarmService", "startPlayback soundKey=${model.soundKey} resId=$resId created=${created != null}")
+        if (created != null) {
+            created.isLooping = true
+            created.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
-            currentVolume = if (model.gradual) 0.05f else model.volume
-            setVolume(currentVolume, currentVolume)
-            start()
+            val startVolume = if (model.gradual) 0.05f else model.volume
+            currentVolume = startVolume
+            created.setVolume(startVolume, startVolume)
+            try {
+                created.start()
+                player = created
+                Log.d("AlarmService", "MediaPlayer started: isPlaying=${created.isPlaying}")
+            } catch (e: Exception) {
+                Log.e("AlarmService", "MediaPlayer.start failed for soundKey=${model.soundKey}", e)
+                created.release()
+            }
         }
         handler.removeCallbacks(ramp)
-        if (model.gradual) handler.postDelayed(ramp, 1200)
+        if (model.gradual && player != null) handler.postDelayed(ramp, 1200)
         if (model.vibrate) startVibration()
     }
 

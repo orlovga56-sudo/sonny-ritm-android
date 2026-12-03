@@ -38,16 +38,21 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import ru.sonnyritm.app.R
 import ru.sonnyritm.app.core.design.AppBackground
 import ru.sonnyritm.app.core.design.EmptyState
 import ru.sonnyritm.app.core.design.GlassCard
@@ -239,9 +244,63 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
     var repeat by remember { mutableStateOf(initial.repeatWeekly) }
     var snooze by remember { mutableStateOf(initial.snoozeMinutes) }
     var valid by remember { mutableStateOf(true) }
+    val context = LocalContext.current
+    var previewPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+
+    fun stopPreview() {
+        val mp = previewPlayer
+        previewPlayer = null
+        mp?.let {
+            try { it.stop() } catch (_: Exception) {}
+            try { it.release() } catch (_: Exception) {}
+        }
+    }
+
+    fun playPreview(key: String) {
+        stopPreview()
+        previewError = null
+        val resId = when (key) {
+            "soft_rain" -> R.raw.soft_rain
+            "morning_bells" -> R.raw.morning_bells
+            else -> R.raw.dawn_light
+        }
+        val mp = try {
+            MediaPlayer.create(context, resId)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+        if (mp == null) {
+            previewError = "Не удалось открыть звук «${soundNames.firstOrNull { it.first == key }?.second ?: key}». Файл повреждён или отсутствует."
+            return
+        }
+        try {
+            mp.isLooping = true
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            mp.setVolume(0.5f, 0.5f)
+            mp.start()
+            previewPlayer = mp
+        } catch (e: Exception) {
+            try { mp.release() } catch (_: Exception) {}
+            previewError = "Не удалось воспроизвести звук «${soundNames.firstOrNull { it.first == key }?.second ?: key}». Попробуйте другой звук."
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { stopPreview() }
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            stopPreview()
+            onDismiss()
+        },
         title = { Text(if (initial.id == 0L) "Новый будильник" else "Настроить будильник") },
         text = {
             Column(
@@ -286,7 +345,17 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     soundNames.forEach { (key, title) ->
-                        FilterChip(selected = sound == key, onClick = { sound = key }, label = { Text(title, style = MaterialTheme.typography.labelMedium) })
+                        FilterChip(selected = sound == key, onClick = { stopPreview(); sound = key }, label = { Text(title, style = MaterialTheme.typography.labelMedium) })
+                    }
+                }
+                if (previewError != null) {
+                    Text(previewError!!, style = MaterialTheme.typography.bodySmall, color = Orange)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { playPreview(sound) }) { Text("Слушать") }
+                    if (previewPlayer != null) {
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = { stopPreview() }) { Text("Стоп") }
                     }
                 }
                 Text("Громкость ${(volume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
@@ -316,6 +385,7 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
         },
         confirmButton = {
             TextButton(onClick = {
+                stopPreview()
                 val parsed = runCatching { LocalTime.parse(time.trim()) }.getOrNull()
                 valid = parsed != null
                 if (parsed != null) {
@@ -337,6 +407,6 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                 }
             }) { Text("Сохранить") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        dismissButton = { TextButton(onClick = { stopPreview(); onDismiss() }) { Text("Отмена") } },
     )
 }
