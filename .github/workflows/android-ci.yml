@@ -24,3 +24,10 @@ jobs:
         run: bash ./gradlew :app:testDebugUnitTest
       - name: Run lint
         run: bash ./gradlew :app:lintDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sleep-rhythm-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
