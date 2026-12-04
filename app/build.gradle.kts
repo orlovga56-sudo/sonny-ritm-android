@@ -20,6 +20,11 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // CI-distributable APK: signed with the debug key so it can be installed
+            // without storing a private release keystore in the repository.
+            // For Play Store/public production releases, replace this with a private
+            // upload key supplied through GitHub Actions secrets.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {

@@ -21,6 +21,12 @@ Android-приложение для спокойного утра: обычны�
 - Coroutines, Flow, AlarmManager, Foreground Service, UsageStatsManager
 - minSdk 26, targetSdk 36, compileSdk 37
 
+## Скачать приложение
+
+Последняя опубликованная сборка: [Sleep Rhythm v1.0.1 — app-release.apk](https://github.com/orlovga56-sudo/sonny-ritm-android/releases/latest/download/app-release.apk).
+
+История версий и дата публикации доступны на странице [GitHub Releases](https://github.com/orlovga56-sudo/sonny-ritm-android/releases).
+
 ## Разрешения
 
 | Разрешение | Зачем нужно | Что будет без него |
