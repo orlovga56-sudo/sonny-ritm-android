@@ -55,15 +55,21 @@ keytool -genkeypair -v \
 Windows PowerShell:
 
 ```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks")) |
-  Set-Content -NoNewline keystore.b64
-gh secret set ANDROID_KEYSTORE_BASE64 < keystore.b64
-gh secret set ANDROID_KEYSTORE_PASSWORD
-gh secret set ANDROID_KEY_ALIAS
-gh secret set ANDROID_KEY_PASSWORD
+$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks"))
+gh secret set ANDROID_KEYSTORE_BASE64 --body $b64
+
+gh secret set ANDROID_KEYSTORE_PASSWORD --body "пароль хранилища"
+gh secret set ANDROID_KEY_ALIAS --body "sonnyritm"
+gh secret set ANDROID_KEY_PASSWORD --body "пароль ключа"
+
+gh secret list
 ```
 
-Удалите `keystore.b64` после загрузки. Сам keystore в репозиторий не добавляйте.
+Пароли передавайте через `--body`, а не через интерактивный ввод: пустое
+значение `gh secret set` принимает молча, и тогда CI соберёт неподписанный APK.
+`gh secret list` показывает только имена и дату, но не значение, поэтому пустой
+секрет по нему не виден. Проверка — запуск workflow и наличие
+`app-release.apk` (без `-unsigned`) в артефакте `sleep-rhythm-release-apk`.
 
 ## 3. Как выпускается новая версия
 

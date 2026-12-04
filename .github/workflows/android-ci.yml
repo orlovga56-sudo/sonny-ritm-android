@@ -64,14 +64,36 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+          signing_ready=true
+          for value in "$ANDROID_KEYSTORE_BASE64" "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD"; do
+            if [ -z "$value" ]; then signing_ready=false; fi
+          done
+
+          if [ "$signing_ready" = true ]; then
             keystore="$RUNNER_TEMP/release.keystore"
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore"
             export ANDROID_KEYSTORE_PATH="$keystore"
             ./gradlew :app:assembleRelease
+
+            apk=$(find app/build/outputs/apk/release -maxdepth 1 -name 'app-release.apk' | head -n 1)
+            if [ -z "$apk" ]; then
+              echo "::error::Gradle did not produce a signed app-release.apk. Signing secrets are incomplete or invalid."
+              ls -l app/build/outputs/apk/release || true
+              exit 1
+            fi
+            apksigner=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -n 1)
+            if [ -z "$apksigner" ]; then
+              echo "::error::apksigner was not found in the Android SDK."
+              exit 1
+            fi
+            "$apksigner" verify --print-certs "$apk"
             echo "Release APK signed with the configured release keystore."
           else
-            echo "::warning::Release signing secrets are not configured. Building an UNSIGNED release APK for verification; it will not be published."
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::Release signing secrets are incomplete. A tagged release must be signed; refusing to continue."
+              exit 1
+            fi
+            echo "::warning::Release signing secrets are incomplete. Building an UNSIGNED release APK for verification; it will not be published."
             ./gradlew :app:assembleRelease
           fi
       - name: Upload unit test reports
@@ -147,11 +169,16 @@ jobs:
       - name: Require production signing secrets
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "::error::ANDROID_KEYSTORE_BASE64 is not configured. Refusing to publish an unsigned or debug-signed APK. See docs/RELEASE_SIGNING.md."
-            exit 1
-          fi
+          for value in "$ANDROID_KEYSTORE_BASE64" "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD"; do
+            if [ -z "$value" ]; then
+              echo "::error::One or more release signing secrets are empty. Refusing to publish. See docs/RELEASE_SIGNING.md."
+              exit 1
+            fi
+          done
       - name: Verify APK signature
         run: |
           apk=$(find release-apk -name '*.apk' | head -n 1)
@@ -195,3 +222,11 @@ jobs:
 
             versionName: `${{ needs.build.outputs.versionName }}`
             versionCode: `${{ needs.build.outputs.versionCode }}`
+
+            > **Обновление с v1.2.0.** Версия v1.2.0 была подписана одноразовым
+            > debug-ключом GitHub Actions. Установить v1.3.0 поверх неё нельзя:
+            > Android отклонит обновление из-за другой подписи. Один раз удалите
+            > v1.2.0 и установите v1.3.0 заново. Данные v1.2.0 при удалении будут
+            > потеряны — в ней ещё нет экспорта. После установки v1.3.0 сразу
+            > сделайте резервную копию: «Настройки → Резервная копия».
+            > Дальнейшие обновления будут проходить поверх без потери данных.
