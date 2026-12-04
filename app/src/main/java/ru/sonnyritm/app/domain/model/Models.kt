@@ -8,6 +8,13 @@ enum class SleepSource { AUTO, MANUAL, HEALTH_CONNECT }
 
 enum class SleepConfidence { NONE, LOW, MEDIUM, HIGH }
 
+/**
+ * How much the app really knows about a night. It is derived from the stored
+ * data, so the UI can never show "sleep duration" when only time in bed is
+ * known.
+ */
+enum class SleepDataQuality { NONE, SCREEN_ESTIMATE, MANUAL_ESTIMATE, IN_BED_ONLY, HEALTH_STAGES }
+
 data class SleepInterval(
     val start: Instant,
     val end: Instant,
@@ -22,13 +29,38 @@ data class SleepNight(
     val wakeTime: Instant,
     val lastActivity: Instant? = null,
     val inactivityMinutes: Int = 0,
+    /**
+     * Actual sleep duration when it is known. `null` means the source only
+     * provided time in bed; the UI must show [inBedMinutes] instead of
+     * inventing a sleep duration.
+     */
     val estimatedSleepMinutes: Int? = null,
     val awakenings: Int = 0,
     val confidence: SleepConfidence = SleepConfidence.NONE,
     val source: SleepSource = SleepSource.MANUAL,
     val intervals: List<SleepInterval> = emptyList(),
     val note: String = "",
-)
+    val deepSleepMinutes: Int? = null,
+    val remSleepMinutes: Int? = null,
+    val lightSleepMinutes: Int? = null,
+    /** True when the user corrected the times of this record by hand. */
+    val manuallyEdited: Boolean = false,
+) {
+    val inBedMinutes: Int
+        get() = ((wakeTime.toEpochMilli() - bedTime.toEpochMilli()) / 60_000L).toInt().coerceAtLeast(0)
+
+    val hasStageData: Boolean
+        get() = deepSleepMinutes != null || remSleepMinutes != null || lightSleepMinutes != null
+
+    val dataQuality: SleepDataQuality
+        get() = when {
+            estimatedSleepMinutes == null && source == SleepSource.HEALTH_CONNECT -> SleepDataQuality.IN_BED_ONLY
+            estimatedSleepMinutes == null -> SleepDataQuality.NONE
+            hasStageData -> SleepDataQuality.HEALTH_STAGES
+            manuallyEdited || source == SleepSource.MANUAL -> SleepDataQuality.MANUAL_ESTIMATE
+            else -> SleepDataQuality.SCREEN_ESTIMATE
+        }
+}
 
 data class Alarm(
     val id: Long = 0,
@@ -90,10 +122,25 @@ enum class HealthAvailability { AVAILABLE, UPDATE_REQUIRED, NOT_INSTALLED, ERROR
 data class HealthSleepImport(
     val bedTime: Instant,
     val wakeTime: Instant,
+    /** Sum of known sleep stages. `null` when the source supplied no stages. */
+    val sleepMinutes: Int?,
+    val inBedMinutes: Int,
     val deepMinutes: Int?,
     val remMinutes: Int?,
     val lightMinutes: Int?,
     val sourceLabel: String,
+) {
+    val hasStages: Boolean get() = deepMinutes != null || remMinutes != null || lightMinutes != null
+    val quality: SleepDataQuality
+        get() = if (hasStages) SleepDataQuality.HEALTH_STAGES else SleepDataQuality.IN_BED_ONLY
+}
+
+enum class HealthImportStatus { IMPORTED, UPDATED, SKIPPED, NO_DATA, NOT_AVAILABLE }
+
+data class HealthImportOutcome(
+    val status: HealthImportStatus,
+    val import: HealthSleepImport? = null,
+    val reason: String? = null,
 )
 
 data class WakeSchedule(

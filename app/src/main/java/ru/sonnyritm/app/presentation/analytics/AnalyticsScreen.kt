@@ -100,7 +100,13 @@ fun AnalyticsScreen(state: AppUiState, onHistory: () -> Unit) {
             } else {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MetricTile("Средний сон", formatMinutes(stats.avgSleepMinutes), "приблизительно", Modifier.weight(1f), Violet)
+                        MetricTile(
+                            "Средний сон",
+                            formatMinutes(stats.avgSleepMinutes),
+                            if (stats.nightsWithData > 0) "по ${stats.nightsWithData} ночам" else "нет данных о сне",
+                            Modifier.weight(1f),
+                            Violet,
+                        )
                         MetricTile("Ночей", stats.nights.toString(), "в периоде", Modifier.weight(1f), Sky)
                     }
                 }
@@ -121,7 +127,7 @@ fun AnalyticsScreen(state: AppUiState, onHistory: () -> Unit) {
                         Column {
                             Text("Сон по ночам", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                             Spacer(Modifier.height(4.dp))
-                            Text("Столбцы — приблизительная продолжительность, не стадии сна.", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                            Text("Столбцы — продолжительность сна там, где источник её передал. Ночи без стадий не выдаются за измеренный сон.", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                             Spacer(Modifier.height(14.dp))
                             SleepBarChart(nights)
                         }

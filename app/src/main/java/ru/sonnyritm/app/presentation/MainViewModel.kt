@@ -2,6 +2,7 @@ package ru.sonnyritm.app.presentation
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,15 +17,17 @@ import ru.sonnyritm.app.core.permissions.PermissionState
 import ru.sonnyritm.app.domain.model.Alarm
 import ru.sonnyritm.app.domain.model.AlarmMath
 import ru.sonnyritm.app.domain.model.HealthAvailability
+import ru.sonnyritm.app.domain.model.HealthImportStatus
 import ru.sonnyritm.app.domain.model.Recommendation
 import ru.sonnyritm.app.domain.model.SleepNight
 import ru.sonnyritm.app.domain.model.SleepStats
 import ru.sonnyritm.app.domain.model.UserSettings
 import ru.sonnyritm.app.domain.model.Wellbeing
 import ru.sonnyritm.app.domain.usecase.SleepAnalytics
+import ru.sonnyritm.app.domain.usecase.SleepEditCalculator
+import ru.sonnyritm.app.domain.usecase.SleepEditResult
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZoneId
 
 data class AppUiState(
@@ -167,12 +170,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun detectNow() {
         viewModelScope.launch {
             _ui.update { it.copy(busy = true) }
-            val saved = container.detectAndSave()
+            val outcome = container.detectAndSave()
             _ui.update {
                 it.copy(
                     busy = false,
-                    message = if (saved) "Найдена новая ночь по системным событиям экрана." else
-                        "Новых достоверных данных нет. Можно отметить сон вручную.",
+                    message = when {
+                        outcome.saved -> "Найдена новая ночь по системным событиям экрана."
+                        outcome.alreadyRecorded -> outcome.reason
+                        else -> outcome.reason ?: "Новых достоверных данных нет. Можно отметить сон вручную."
+                    },
                 )
             }
         }
@@ -227,13 +233,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun importHealth() {
         viewModelScope.launch {
             _ui.update { it.copy(busy = true) }
-            val ok = runCatching { container.importHealthSleep() }.getOrDefault(false)
-            container.settingsRepository.update { it.copy(healthConnectEnabled = ok) }
+            val outcome = container.importHealthSleep()
+            val success = outcome.status == HealthImportStatus.IMPORTED || outcome.status == HealthImportStatus.UPDATED
+            if (success) {
+                container.settingsRepository.update { it.copy(healthConnectEnabled = true) }
+            }
+            val message = when (outcome.status) {
+                HealthImportStatus.IMPORTED -> {
+                    val imported = outcome.import
+                    if (imported?.hasStages == true) {
+                        "Сон импортирован из Health Connect. Длительность рассчитана по стадиям сна."
+                    } else {
+                        "Импортировано время в постели: источник не передал стадии сна, продолжительность сна неизвестна."
+                    }
+                }
+                HealthImportStatus.UPDATED -> "Запись за эту ночь обновлена данными Health Connect."
+                HealthImportStatus.SKIPPED -> outcome.reason ?: "Импорт пропущен, чтобы не перезаписать ваши данные."
+                HealthImportStatus.NO_DATA -> outcome.reason ?: "Health Connect не содержит завершённой записи за прошлую ночь."
+                HealthImportStatus.NOT_AVAILABLE -> outcome.reason ?: "Health Connect недоступен."
+            }
             _ui.update {
                 it.copy(
                     busy = false,
-                    message = if (ok) "Сон импортирован из Health Connect. Источник указан в истории." else
-                        "Не удалось импортировать данные. Проверьте разрешение Health Connect и наличие записей.",
+                    message = message,
                 )
             }
         }
@@ -241,17 +263,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun editNight(id: Long, bedText: String, wakeText: String) {
         viewModelScope.launch {
-            try {
-                val night = _ui.value.nights.firstOrNull { it.id == id } ?: return@launch
-                val bedTime = LocalTime.parse(bedText.trim())
-                var wakeTime = LocalTime.parse(wakeText.trim())
-                var bed = night.date.atTime(bedTime).atZone(ZoneId.systemDefault()).toInstant()
-                var wake = night.date.atTime(wakeTime).atZone(ZoneId.systemDefault()).toInstant()
-                if (!wake.isAfter(bed)) wake = wake.plusSeconds(24 * 3600)
-                container.sleepRepository.updateNightTimes(id, bed, wake)
-                _ui.update { it.copy(message = "Время сна исправлено вручную") }
-            } catch (_: Exception) {
-                _ui.update { it.copy(message = "Введите время в формате ЧЧ:ММ") }
+            val night = _ui.value.nights.firstOrNull { it.id == id }
+            if (night == null) {
+                _ui.update { it.copy(message = "Запись не найдена. Обновите историю.") }
+                return@launch
+            }
+            when (val result = SleepEditCalculator.edit(night, bedText, wakeText)) {
+                is SleepEditResult.Success -> {
+                    runCatching { container.sleepRepository.updateNight(result.night) }
+                        .onSuccess {
+                            val minutes = result.night.estimatedSleepMinutes
+                            val duration = minutes?.let { value ->
+                                val h = value / 60
+                                val m = value % 60
+                                if (h > 0) "$h ч $m мин" else "$m мин"
+                            }
+                            _ui.update {
+                                it.copy(
+                                    message = if (duration != null) {
+                                        "Время исправлено вручную. Продолжительность пересчитана: $duration."
+                                    } else {
+                                        "Время исправлено вручную. Обновлено время в постели."
+                                    },
+                                )
+                            }
+                        }
+                        .onFailure {
+                            _ui.update { it.copy(message = "Не удалось сохранить исправление. Попробуйте ещё раз.") }
+                        }
+                }
+                is SleepEditResult.Error -> _ui.update { it.copy(message = result.message) }
+            }
+        }
+    }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true) }
+            val result = container.backupManager.writeTo(uri)
+            _ui.update {
+                it.copy(
+                    busy = false,
+                    message = result.fold(
+                        onSuccess = { "Резервная копия сохранена в выбранный файл." },
+                        onFailure = { error ->
+                            "Не удалось сохранить резервную копию: ${error.message ?: "неизвестная ошибка"}."
+                        },
+                    ),
+                )
+            }
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true) }
+            val result = container.backupManager.importFrom(uri)
+            result.onSuccess { container.rescheduleAlarms() }
+            _ui.update {
+                it.copy(
+                    busy = false,
+                    message = result.fold(
+                        onSuccess = { summary ->
+                            "Восстановлено: ночей ${summary.nightsImported}, будильников ${summary.alarmsImported}, " +
+                                "самочувствий ${summary.wellbeingImported}. " +
+                                "Пропущено дубликатов: ${summary.nightsSkipped + summary.alarmsSkipped + summary.wellbeingSkipped}."
+                        },
+                        onFailure = { error ->
+                            "Файл не восстановлен: ${error.message ?: "некорректная резервная копия"}."
+                        },
+                    ),
+                )
             }
         }
     }

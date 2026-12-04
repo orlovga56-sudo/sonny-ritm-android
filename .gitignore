@@ -8,3 +8,8 @@ local.properties
 app/build/
 app/release/
 .DS_Store
+# Never commit signing material
+*.jks
+*.keystore
+release-signing/
+keystore.properties

@@ -97,6 +97,20 @@ fun MorningScreen(
                                 color = TextPrimary,
                             )
                             Text("приблизительный ночной отдых", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        } else if (night != null && night.inBedMinutes > 0) {
+                            Text(
+                                formatMinutes(night.inBedMinutes),
+                                style = MaterialTheme.typography.displayMedium,
+                                color = TextPrimary,
+                            )
+                            Text("время в постели", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Продолжительность сна неизвестна: источник не передал стадии.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Orange,
+                                textAlign = TextAlign.Center,
+                            )
                         } else {
                             Spacer(Modifier.height(6.dp))
                             Text(

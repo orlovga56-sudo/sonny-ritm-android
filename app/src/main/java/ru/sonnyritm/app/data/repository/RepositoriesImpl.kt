@@ -12,11 +12,9 @@ import ru.sonnyritm.app.domain.model.Wellbeing
 import ru.sonnyritm.app.domain.repository.AlarmRepository
 import ru.sonnyritm.app.domain.repository.SleepRepository
 import ru.sonnyritm.app.domain.repository.WellbeingRepository
+import ru.sonnyritm.app.domain.usecase.SleepAnalytics
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 class SleepRepositoryImpl(
     private val sleepDao: SleepDao,
@@ -30,45 +28,24 @@ class SleepRepositoryImpl(
 
     override suspend fun getLastNight(): SleepNight? = sleepDao.getLastNight()?.toDomain()
 
+    override suspend fun getNight(date: LocalDate): SleepNight? =
+        sleepDao.getNight(date.toString())?.toDomain()
+
+    override suspend fun getAllNights(): List<SleepNight> =
+        sleepDao.getAllNights().map { it.toDomain() }
+
     override suspend fun saveNight(night: SleepNight): Long =
         sleepDao.saveNight(night.toEntity(), night.intervals.map { it.toEntity(0) })
 
     override suspend fun deleteNight(id: Long) = sleepDao.deleteNight(id)
 
-    override suspend fun updateNightTimes(id: Long, bedTime: Instant, wakeTime: Instant) =
-        sleepDao.updateTimes(id, bedTime.toEpochMilli(), wakeTime.toEpochMilli())
+    override suspend fun updateNight(night: SleepNight) =
+        sleepDao.saveEditedNight(night.toEntity(), night.intervals.map { it.toEntity(night.id) })
 
     override suspend fun calculateStats(from: LocalDate, to: LocalDate): SleepStats {
         val nights = sleepDao.getNights(from.toString(), to.toString()).map { it.toDomain() }
         val wellbeing = wellbeingDao.getBetween(from.toString(), to.toString()).map { it.toDomain() }
-        val zone = ZoneId.systemDefault()
-        if (nights.isEmpty()) {
-            return SleepStats()
-        }
-        val withSleep = nights.filter { it.estimatedSleepMinutes != null && it.estimatedSleepMinutes > 0 }
-        val bedMinutes = nights.map {
-            val m = it.bedTime.atZone(zone).toLocalTime().let { t -> t.hour * 60 + t.minute }
-            if (m < 12 * 60) m + 24 * 60 else m
-        }
-        val wakeMinutes = nights.map {
-            it.wakeTime.atZone(zone).toLocalTime().let { t -> t.hour * 60 + t.minute }
-        }
-        val meanBed = bedMinutes.average()
-        val regularity = if (bedMinutes.size > 1) {
-            sqrt(bedMinutes.sumOf { (it - meanBed) * (it - meanBed) } / bedMinutes.size).roundToInt()
-        } else null
-        val avgWellbeing = wellbeing.map { it.score }.takeIf { it.isNotEmpty() }?.average()
-        return SleepStats(
-            nights = nights.size,
-            avgSleepMinutes = withSleep.takeIf { it.isNotEmpty() }?.map { it.estimatedSleepMinutes!! }?.average()?.roundToInt(),
-            avgBedMinutes = bedMinutes.takeIf { it.isNotEmpty() }?.average()?.roundToInt(),
-            avgWakeMinutes = wakeMinutes.takeIf { it.isNotEmpty() }?.average()?.roundToInt(),
-            avgInactivityMinutes = nights.map { it.inactivityMinutes }.takeIf { it.isNotEmpty() }?.average()?.roundToInt(),
-            avgAwakenings = nights.map { it.awakenings }.takeIf { it.isNotEmpty() }?.average(),
-            avgWellbeing = avgWellbeing,
-            regularityMinutes = regularity,
-            nightsWithData = withSleep.size,
-        )
+        return SleepAnalytics.stats(nights, wellbeing, from, to)
     }
 }
 

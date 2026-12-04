@@ -14,6 +14,10 @@ data class SleepDetectionResult(
     val date: LocalDate,
     val bedTime: Instant?,
     val wakeTime: Instant?,
+    /**
+     * The last real screen interaction before sleep started. Never the start of
+     * the first screen-off interval: that is bedtime, not activity.
+     */
     val lastActivity: Instant?,
     val intervals: List<SleepInterval>,
     val inactivityMinutes: Int,
@@ -21,14 +25,27 @@ data class SleepDetectionResult(
     val awakenings: Int,
     val confidence: SleepConfidence,
     val reason: String? = null,
+    /**
+     * Set when the screen is still off at the end of the observation window.
+     * Such an interval is never closed with an invented wake-up time.
+     */
+    val unfinishedSince: Instant? = null,
 ) {
-    val hasReliableData: Boolean get() = confidence != SleepConfidence.NONE && bedTime != null && wakeTime != null
+    val hasReliableData: Boolean
+        get() = confidence != SleepConfidence.NONE && bedTime != null && wakeTime != null
 }
 
 /**
- * Separates every screen-off period. A single "night" is deliberately not merged:
- * every awakening remains a separate interval, and the result explicitly says
- * that sleep duration is approximate.
+ * Separates every completed screen-off period. A single "night" is deliberately
+ * not merged: every awakening remains a separate interval.
+ *
+ * Important rules:
+ * - only SCREEN_ON / KEYGUARD_HIDDEN events close an interval; the 12:00 window
+ *   boundary is not treated as a wake-up;
+ * - an interval that is still open at the end is reported as unfinished and is
+ *   excluded from the saved night;
+ * - duplicate and out-of-order events are tolerated by sorting and de-duplicating
+ *   them before replaying the timeline.
  */
 class SleepDetectionAlgorithm(private val zone: ZoneId = ZoneId.systemDefault()) {
 
@@ -42,38 +59,45 @@ class SleepDetectionAlgorithm(private val zone: ZoneId = ZoneId.systemDefault())
         val windowEnd = today.atTime(12, 0).atZone(zone).toInstant()
         val cutoff = minOf(now, windowEnd)
 
-        val sorted = events.filter { it.at <= cutoff }.sortedBy { it.at }
-        val raw = mutableListOf<SleepInterval>()
+        val sorted = events
+            .filter { it.at <= cutoff }
+            .filter { it.at >= windowStart.minusSeconds(6 * 3600) }
+            .distinctBy { it.at to it.type }
+            .sortedBy { it.at }
+
+        val closed = mutableListOf<SleepInterval>()
         var open: Instant? = null
-        var sawScreenEvent = false
+        var lastInteraction: Instant? = null
 
         for (event in sorted) {
-            if (event.at < windowStart.minusSeconds(6 * 3600)) continue
             when (event.type) {
                 ScreenEventType.SCREEN_OFF, ScreenEventType.KEYGUARD_SHOWN -> {
-                    sawScreenEvent = true
                     if (open == null) open = event.at
                 }
                 ScreenEventType.SCREEN_ON, ScreenEventType.KEYGUARD_HIDDEN -> {
-                    sawScreenEvent = true
+                    lastInteraction = event.at
                     val start = open
                     if (start != null && event.at.isAfter(start)) {
-                        raw += SleepInterval(start, event.at)
+                        closed += SleepInterval(start, event.at)
                     }
                     open = null
                 }
             }
         }
-        if (open != null && now.atZone(zone).hour >= 5) {
-            raw += SleepInterval(open!!, cutoff)
-        }
 
-        val intervals = raw
+        val unfinishedSince = open
+        val intervals = closed
             .filter { it.start >= windowStart && it.start <= windowEnd }
             .filter { it.minutes >= 10 }
             .sortedBy { it.start }
 
-        if (!sawScreenEvent || intervals.isEmpty()) {
+        if (sorted.isEmpty() || intervals.isEmpty()) {
+            val reason = when {
+                sorted.isEmpty() -> "Нет системных событий экрана за прошедшую ночь."
+                unfinishedSince != null ->
+                    "Экран выключен, но система не зафиксировала пробуждение. Время пробуждения не придумывается."
+                else -> "Не найдено ни одного завершённого периода сна."
+            }
             return SleepDetectionResult(
                 date = today,
                 bedTime = null,
@@ -84,28 +108,39 @@ class SleepDetectionAlgorithm(private val zone: ZoneId = ZoneId.systemDefault())
                 estimatedSleepMinutes = null,
                 awakenings = 0,
                 confidence = SleepConfidence.NONE,
-                reason = "Нет достоверных системных событий экрана за прошедшую ночь.",
+                reason = reason,
+                unfinishedSince = unfinishedSince,
             )
         }
 
         val total = intervals.sumOf { it.minutes }
+        val first = intervals.first()
+        val last = intervals.last()
+        // The last interaction that happened before the first sleep interval.
+        val activityBeforeSleep = sorted
+            .filter {
+                (it.type == ScreenEventType.SCREEN_ON || it.type == ScreenEventType.KEYGUARD_HIDDEN) &&
+                    !it.at.isAfter(first.start)
+            }
+            .maxOfOrNull { it.at }
+            ?: lastInteraction?.takeIf { it.isBefore(first.start) }
+
         if (total < 90) {
             return SleepDetectionResult(
                 date = today,
-                bedTime = intervals.first().start,
-                wakeTime = intervals.last().end,
-                lastActivity = intervals.first().start,
+                bedTime = first.start,
+                wakeTime = last.end,
+                lastActivity = activityBeforeSleep,
                 intervals = intervals,
                 inactivityMinutes = total,
                 estimatedSleepMinutes = null,
                 awakenings = (intervals.size - 1).coerceAtLeast(0),
                 confidence = SleepConfidence.NONE,
-                reason = "Недостаточно данных: неактивность экрана короче 90 минут.",
+                reason = "Недостаточно данных: завершённая неактивность экрана короче 90 минут.",
+                unfinishedSince = unfinishedSince,
             )
         }
 
-        val first = intervals.first()
-        val last = intervals.last()
         val estimated = (total - sleepLatencyMinutes.coerceAtLeast(0)).coerceAtLeast(0)
         val confidence = when {
             total >= 5 * 60 -> SleepConfidence.MEDIUM
@@ -116,13 +151,14 @@ class SleepDetectionAlgorithm(private val zone: ZoneId = ZoneId.systemDefault())
             date = today,
             bedTime = first.start,
             wakeTime = last.end,
-            lastActivity = first.start,
+            lastActivity = activityBeforeSleep,
             intervals = intervals,
             inactivityMinutes = total,
             estimatedSleepMinutes = estimated.takeIf { confidence != SleepConfidence.NONE },
             awakenings = (intervals.size - 1).coerceAtLeast(0),
             confidence = confidence,
             reason = if (confidence == SleepConfidence.NONE) "Слишком короткий период неактивности." else null,
+            unfinishedSince = unfinishedSince,
         )
     }
 }

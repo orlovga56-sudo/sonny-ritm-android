@@ -60,7 +60,12 @@ import ru.sonnyritm.app.core.design.Violet
 import ru.sonnyritm.app.core.design.formatClock
 import ru.sonnyritm.app.core.design.formatDate
 import ru.sonnyritm.app.core.design.formatMinutes
+import ru.sonnyritm.app.domain.usecase.SleepEditCalculator
+import ru.sonnyritm.app.domain.usecase.SleepEditResult
 import ru.sonnyritm.app.presentation.AppUiState
+import ru.sonnyritm.app.presentation.explanation
+import ru.sonnyritm.app.presentation.hasStageBreakdown
+import ru.sonnyritm.app.presentation.label
 import java.time.Instant
 
 @Composable
@@ -196,40 +201,87 @@ fun SleepScreen(
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
-                            Text(
-                                formatMinutes(night.estimatedSleepMinutes),
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = TextPrimary,
-                            )
-                            Text("приблизительная продолжительность", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                            if (night.estimatedSleepMinutes != null) {
+                                Text(
+                                    formatMinutes(night.estimatedSleepMinutes),
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    night.dataQuality.label(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary,
+                                )
+                            } else {
+                                Text(
+                                    formatMinutes(night.inBedMinutes),
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    color = TextPrimary,
+                                )
+                                Text("время в постели", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "Продолжительность сна неизвестна: ${night.dataQuality.explanation()}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Orange,
+                                )
+                            }
                             Spacer(Modifier.height(14.dp))
-                            InfoLine("Последняя активность", formatClock(night.lastActivity ?: night.bedTime))
+                            InfoLine(
+                                "Последняя активность перед сном",
+                                formatClock(night.lastActivity),
+                            )
                             Spacer(Modifier.height(7.dp))
-                            InfoLine("Начало неактивности", formatClock(night.bedTime))
+                            InfoLine("В постели", formatMinutes(night.inBedMinutes))
                             Spacer(Modifier.height(7.dp))
                             InfoLine("Пробуждение", formatClock(night.wakeTime))
+                            if (night.estimatedSleepMinutes != null) {
+                                Spacer(Modifier.height(7.dp))
+                                InfoLine("Ночные пробуждения", night.awakenings.toString())
+                            }
+                            if (night.hasStageBreakdown()) {
+                                if (night.deepSleepMinutes != null) {
+                                    Spacer(Modifier.height(7.dp))
+                                    InfoLine("Глубокий сон", formatMinutes(night.deepSleepMinutes))
+                                }
+                                if (night.remSleepMinutes != null) {
+                                    Spacer(Modifier.height(7.dp))
+                                    InfoLine("REM-сон", formatMinutes(night.remSleepMinutes))
+                                }
+                                if (night.lightSleepMinutes != null) {
+                                    Spacer(Modifier.height(7.dp))
+                                    InfoLine("Лёгкий сон", formatMinutes(night.lightSleepMinutes))
+                                }
+                            }
+                            if (night.source.name == "AUTO") {
+                                Spacer(Modifier.height(7.dp))
+                                InfoLine("Неактивность экрана", formatMinutes(night.inactivityMinutes))
+                            }
                             Spacer(Modifier.height(7.dp))
-                            InfoLine("Неактивность экрана", formatMinutes(night.inactivityMinutes))
-                            Spacer(Modifier.height(7.dp))
-                            InfoLine("Ночные пробуждения", night.awakenings.toString())
-                            Spacer(Modifier.height(7.dp))
-                            InfoLine("Источник", when (night.source.name) {
-                                "AUTO" -> "автоматически"
-                                "HEALTH_CONNECT" -> "Health Connect"
-                                else -> "вручную"
-                            })
-                            Spacer(Modifier.height(14.dp))
-                            Text("Интервалы", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            Spacer(Modifier.height(6.dp))
-                            night.intervals.forEach { interval ->
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text("${formatClock(interval.start)} — ${formatClock(interval.end)}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                                    Text(formatMinutes(interval.minutes), style = MaterialTheme.typography.labelMedium, color = Sky)
+                            InfoLine(
+                                "Источник",
+                                night.source.label() + if (night.manuallyEdited) " · исправлено вручную" else "",
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                night.dataQuality.explanation(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                            )
+                            if (night.intervals.isNotEmpty()) {
+                                Spacer(Modifier.height(14.dp))
+                                Text("Интервалы", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Spacer(Modifier.height(6.dp))
+                                night.intervals.forEach { interval ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text("${formatClock(interval.start)} — ${formatClock(interval.end)}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                        Text(formatMinutes(interval.minutes), style = MaterialTheme.typography.labelMedium, color = Sky)
+                                    }
                                 }
                             }
                             if (night.note.isNotBlank()) {
@@ -244,22 +296,31 @@ fun SleepScreen(
         }
     }
     if (editNight && night != null) {
-        var bed by remember { mutableStateOf(formatClock(night.bedTime)) }
-        var wake by remember { mutableStateOf(formatClock(night.wakeTime)) }
+        var bed by remember(night.id) { mutableStateOf(formatClock(night.bedTime)) }
+        var wake by remember(night.id) { mutableStateOf(formatClock(night.wakeTime)) }
+        var error by remember(night.id) { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { editNight = false },
             title = { Text("Исправить время сна") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Введите время в формате ЧЧ:ММ. Это ручная правка.", style = MaterialTheme.typography.bodyMedium)
-                    OutlinedTextField(value = bed, onValueChange = { bed = it }, label = { Text("Засыпание") }, singleLine = true)
-                    OutlinedTextField(value = wake, onValueChange = { wake = it }, label = { Text("Пробуждение") }, singleLine = true)
+                    Text("Введите время в формате ЧЧ:ММ. Продолжительность, интервалы и статистика будут пересчитаны.", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(value = bed, onValueChange = { bed = it; error = null }, label = { Text("Засыпание") }, singleLine = true)
+                    OutlinedTextField(value = wake, onValueChange = { wake = it; error = null }, label = { Text("Пробуждение") }, singleLine = true)
+                    if (error != null) {
+                        Text(error!!, style = MaterialTheme.typography.bodyMedium, color = Orange)
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onEditNight(night.id, bed, wake)
-                    editNight = false
+                    when (val result = SleepEditCalculator.edit(night, bed, wake)) {
+                        is SleepEditResult.Success -> {
+                            onEditNight(night.id, bed, wake)
+                            editNight = false
+                        }
+                        is SleepEditResult.Error -> error = result.message
+                    }
                 }) { Text("Сохранить") }
             },
             dismissButton = { TextButton(onClick = { editNight = false }) { Text("Отмена") } },

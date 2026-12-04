@@ -12,7 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AlarmEntity::class,
         WellbeingEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class SleepDatabase : RoomDatabase() {
@@ -58,5 +58,21 @@ abstract class SleepDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `alarms_new` RENAME TO `alarms`")
             }
         }
+
+        /**
+         * Sleep stages and the manual-correction flag are additive, so the
+         * existing rows are preserved untouched. Old records simply have no
+         * stage data and are not marked as manually edited.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `sleep_nights` ADD COLUMN `deepSleepMinutes` INTEGER")
+                db.execSQL("ALTER TABLE `sleep_nights` ADD COLUMN `remSleepMinutes` INTEGER")
+                db.execSQL("ALTER TABLE `sleep_nights` ADD COLUMN `lightSleepMinutes` INTEGER")
+                db.execSQL("ALTER TABLE `sleep_nights` ADD COLUMN `manuallyEdited` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
     }
 }

@@ -28,6 +28,10 @@ fun SleepNightWithIntervals.toDomain(): SleepNight = SleepNight(
     source = runCatching { SleepSource.valueOf(night.source) }.getOrDefault(SleepSource.MANUAL),
     intervals = intervals.sortedBy { it.start }.map { SleepInterval(Instant.ofEpochMilli(it.start), Instant.ofEpochMilli(it.end)) },
     note = night.note,
+    deepSleepMinutes = night.deepSleepMinutes,
+    remSleepMinutes = night.remSleepMinutes,
+    lightSleepMinutes = night.lightSleepMinutes,
+    manuallyEdited = night.manuallyEdited,
 )
 
 fun SleepNight.toEntity(): SleepNightEntity = SleepNightEntity(
@@ -42,6 +46,10 @@ fun SleepNight.toEntity(): SleepNightEntity = SleepNightEntity(
     confidence = confidence.name,
     source = source.name,
     note = note,
+    deepSleepMinutes = deepSleepMinutes,
+    remSleepMinutes = remSleepMinutes,
+    lightSleepMinutes = lightSleepMinutes,
+    manuallyEdited = manuallyEdited,
 )
 
 fun SleepInterval.toEntity(nightId: Long): SleepIntervalEntity = SleepIntervalEntity(

@@ -1,8 +1,27 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
+
+/**
+ * Release signing is provided only through the environment (GitHub Secrets).
+ * A release APK must never be signed with a debug key: the debug key differs
+ * between machines and CI runners, so users could not install updates.
+ * When the variables are absent `assembleRelease` produces an unsigned APK and
+ * CI refuses to publish it.
+ */
+val releaseKeystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")
+val releaseKeystorePassword: String? = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias: String? = System.getenv("ANDROID_KEY_ALIAS")
+val releaseKeyPassword: String? = System.getenv("ANDROID_KEY_PASSWORD")
+val hasReleaseSigning = listOf(
+    releaseKeystorePath,
+    releaseKeystorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).all { !it.isNullOrBlank() }
 
 android {
     namespace = "ru.sonnyritm.app"
@@ -12,19 +31,28 @@ android {
         applicationId = "ru.sonnyritm.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // CI-distributable APK: signed with the debug key so it can be installed
-            // without storing a private release keystore in the repository.
-            // For Play Store/public production releases, replace this with a private
-            // upload key supplied through GitHub Actions secrets.
-            signingConfig = signingConfigs.getByName("debug")
+            // Keep the release APK unsigned when no production keystore is
+            // configured. Publishing such a build is blocked in CI.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {
@@ -37,6 +65,10 @@ android {
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+    sourceSets {
+        // MigrationTestHelper reads exported Room schemas from androidTest assets.
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
     }
 }
 
@@ -61,6 +93,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.health.connect)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
     testImplementation(libs.androidx.room.testing)

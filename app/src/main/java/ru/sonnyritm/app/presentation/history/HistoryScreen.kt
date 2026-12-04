@@ -38,6 +38,9 @@ import ru.sonnyritm.app.core.design.formatClock
 import ru.sonnyritm.app.core.design.formatDate
 import ru.sonnyritm.app.core.design.formatMinutes
 import ru.sonnyritm.app.presentation.AppUiState
+import ru.sonnyritm.app.presentation.explanation
+import ru.sonnyritm.app.presentation.hasStageBreakdown
+import ru.sonnyritm.app.presentation.label
 
 @Composable
 fun HistoryScreen(state: AppUiState, onBack: () -> Unit, onDelete: (Long) -> Unit) {
@@ -78,29 +81,64 @@ fun HistoryScreen(state: AppUiState, onBack: () -> Unit, onDelete: (Long) -> Uni
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text(formatMinutes(night.estimatedSleepMinutes), style = MaterialTheme.typography.titleMedium, color = Violet)
-                                    Pill(
-                                        when (night.source.name) {
-                                            "AUTO" -> "авто"
-                                            "HEALTH_CONNECT" -> "Health"
-                                            else -> "вручную"
+                                    Text(
+                                        if (night.estimatedSleepMinutes != null) {
+                                            formatMinutes(night.estimatedSleepMinutes)
+                                        } else {
+                                            formatMinutes(night.inBedMinutes)
                                         },
-                                        TextSecondary,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Violet,
                                     )
+                                    Text(
+                                        if (night.estimatedSleepMinutes != null) "сон" else "в постели",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextSecondary,
+                                    )
+                                    Pill(night.source.label(), TextSecondary)
                                 }
                             }
                             Spacer(Modifier.height(7.dp))
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(
-                                    "Интервалов: ${night.intervals.size} · пробуждений: ${night.awakenings}",
+                                    if (night.estimatedSleepMinutes != null) {
+                                        "Интервалов: ${night.intervals.size} · пробуждений: ${night.awakenings}"
+                                    } else {
+                                        "Продолжительность сна неизвестна"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = TextSecondary,
+                                    color = if (night.estimatedSleepMinutes != null) TextSecondary else Orange,
                                 )
                                 IconButton(onClick = { onDelete(night.id) }, modifier = Modifier.size(30.dp)) {
                                     Icon(Icons.Rounded.DeleteOutline, "Удалить", tint = Orange, modifier = Modifier.size(18.dp))
                                 }
                             }
+                            Text(
+                                night.dataQuality.label() +
+                                    if (night.manuallyEdited) " · исправлено вручную" else "",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                            )
+                            if (night.hasStageBreakdown()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    listOfNotNull(
+                                        night.deepSleepMinutes?.let { "глубокий ${formatMinutes(it)}" },
+                                        night.remSleepMinutes?.let { "REM ${formatMinutes(it)}" },
+                                        night.lightSleepMinutes?.let { "лёгкий ${formatMinutes(it)}" },
+                                    ).joinToString(" · "),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary,
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                night.dataQuality.explanation(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                            )
                             if (night.note.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
                                 Text(night.note, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                             }
                         }

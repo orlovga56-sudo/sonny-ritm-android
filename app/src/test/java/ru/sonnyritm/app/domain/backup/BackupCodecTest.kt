@@ -1,0 +1,92 @@
+package ru.sonnyritm.app.domain.backup
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+class BackupCodecTest {
+    private fun night(date: String = "2026-12-02", estimated: Int? = 450) = BackupNight(
+        date = date,
+        bedTime = Instant.parse("2026-12-01T22:00:00Z").toEpochMilli(),
+        wakeTime = Instant.parse("2026-12-02T06:00:00Z").toEpochMilli(),
+        lastActivity = null,
+        inactivityMinutes = 480,
+        estimatedSleepMinutes = estimated,
+        awakenings = 1,
+        confidence = "MEDIUM",
+        source = "AUTO",
+        note = "test",
+        intervals = listOf(
+            BackupInterval(
+                Instant.parse("2026-12-01T22:00:00Z").toEpochMilli(),
+                Instant.parse("2026-12-02T06:00:00Z").toEpochMilli(),
+            )
+        ),
+    )
+
+    private fun validFile() = BackupFile(
+        exportedAt = 1_800_000_000_000,
+        appVersion = "1.3.0",
+        nights = listOf(night()),
+        alarms = listOf(BackupAlarm(hour = 7, minute = 30, label = "Подъём", daysMask = 1)),
+        wellbeing = listOf(BackupWellbeing("2026-12-02", 4, "ok")),
+        settings = BackupSettings(displayName = "Тест", sleepLatencyMinutes = 15),
+    )
+
+    private fun decodeError(file: BackupFile): String {
+        val result = BackupCodec.decode(BackupCodec.encode(file))
+        assertTrue(result is BackupDecodeResult.Error)
+        return (result as BackupDecodeResult.Error).message
+    }
+
+    @Test
+    fun `valid backup round trips`() {
+        val file = validFile()
+        val result = BackupCodec.decode(BackupCodec.encode(file))
+        assertTrue(result is BackupDecodeResult.Success)
+        assertEquals(file, (result as BackupDecodeResult.Success).file)
+    }
+
+    @Test
+    fun `blank and corrupted files are rejected`() {
+        assertTrue(BackupCodec.decode("") is BackupDecodeResult.Error)
+        assertTrue(BackupCodec.decode("{ not json") is BackupDecodeResult.Error)
+        assertTrue(BackupCodec.decode("x".repeat(BackupCodec.MAX_BYTES + 1)) is BackupDecodeResult.Error)
+    }
+
+    @Test
+    fun `unknown format and future version are rejected`() {
+        assertTrue(decodeError(validFile().copy(format = "other-app")).isNotBlank())
+        assertTrue(decodeError(validFile().copy(version = BackupCodec.CURRENT_VERSION + 1)).contains("Обновите"))
+    }
+
+    @Test
+    fun `duplicate nights and impossible durations are rejected`() {
+        val duplicate = validFile().copy(nights = listOf(night(), night()))
+        assertTrue(decodeError(duplicate).contains("повторяется"))
+        val tooLong = validFile().copy(nights = listOf(night(estimated = 600)))
+        assertTrue(decodeError(tooLong).contains("больше времени"))
+        val reversed = validFile().copy(
+            nights = listOf(night().copy(bedTime = Instant.parse("2026-12-02T07:00:00Z").toEpochMilli()))
+        )
+        assertTrue(decodeError(reversed).contains("пробуждение"))
+    }
+
+    @Test
+    fun `invalid alarms and wellbeing are rejected`() {
+        assertTrue(decodeError(validFile().copy(alarms = listOf(BackupAlarm(hour = 24, minute = 0)))).isNotBlank())
+        assertTrue(decodeError(validFile().copy(alarms = listOf(BackupAlarm(hour = 7, minute = 60)))).isNotBlank())
+        assertTrue(decodeError(validFile().copy(wellbeing = listOf(BackupWellbeing("2026-12-02", 9)))).isNotBlank())
+        assertTrue(decodeError(validFile().copy(wellbeing = listOf(BackupWellbeing("not-a-date", 3)))).isNotBlank())
+        assertTrue(decodeError(validFile().copy(settings = BackupSettings(sleepLatencyMinutes = 500))).isNotBlank())
+    }
+
+    @Test
+    fun `unknown fields are ignored for forward compatibility`() {
+        val text = BackupCodec.encode(validFile())
+        val withExtra = text.dropLast(1) + ",\"futureField\": {\"x\": 1}}"
+        val result = BackupCodec.decode(withExtra)
+        assertTrue(result is BackupDecodeResult.Success)
+    }
+}

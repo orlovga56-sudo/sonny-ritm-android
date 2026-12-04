@@ -30,6 +30,10 @@ data class SleepNightEntity(
     val confidence: String,
     val source: String,
     val note: String,
+    val deepSleepMinutes: Int? = null,
+    val remSleepMinutes: Int? = null,
+    val lightSleepMinutes: Int? = null,
+    @ColumnInfo(defaultValue = "0") val manuallyEdited: Boolean = false,
 )
 
 @Entity(
@@ -103,6 +107,10 @@ abstract class SleepDao {
     @Query("SELECT * FROM sleep_nights ORDER BY nightDate DESC LIMIT 1")
     abstract suspend fun getLastNight(): SleepNightWithIntervals?
 
+    @Transaction
+    @Query("SELECT * FROM sleep_nights ORDER BY nightDate DESC")
+    abstract suspend fun getAllNights(): List<SleepNightWithIntervals>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertNight(night: SleepNightEntity): Long
 
@@ -112,14 +120,28 @@ abstract class SleepDao {
     @Query("DELETE FROM sleep_nights WHERE id = :id")
     abstract suspend fun deleteNight(id: Long)
 
-    @Query("UPDATE sleep_nights SET bedTime = :bed, wakeTime = :wake, source = 'MANUAL' WHERE id = :id")
-    abstract suspend fun updateTimes(id: Long, bed: Long, wake: Long)
+    @Query("DELETE FROM sleep_intervals WHERE nightId = :nightId")
+    abstract suspend fun deleteIntervals(nightId: Long)
+
+    @Update
+    abstract suspend fun updateNight(night: SleepNightEntity)
 
     @Transaction
     open suspend fun saveNight(night: SleepNightEntity, intervals: List<SleepIntervalEntity>): Long {
         val id = insertNight(night)
         insertIntervals(intervals.map { it.copy(nightId = id) })
         return id
+    }
+
+    /**
+     * Replaces the stored record and all of its intervals in one transaction so
+     * a manual time correction can never leave stale intervals behind.
+     */
+    @Transaction
+    open suspend fun saveEditedNight(night: SleepNightEntity, intervals: List<SleepIntervalEntity>) {
+        updateNight(night)
+        deleteIntervals(night.id)
+        insertIntervals(intervals.map { it.copy(nightId = night.id) })
     }
 }
 
@@ -160,6 +182,9 @@ interface WellbeingDao {
 
     @Query("SELECT * FROM wellbeing WHERE date BETWEEN :from AND :to")
     suspend fun getBetween(from: String, to: String): List<WellbeingEntity>
+
+    @Query("SELECT * FROM wellbeing ORDER BY date DESC")
+    suspend fun getAll(): List<WellbeingEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun save(wellbeing: WellbeingEntity)

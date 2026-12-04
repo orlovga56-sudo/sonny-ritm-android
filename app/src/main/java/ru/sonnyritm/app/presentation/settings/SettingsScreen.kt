@@ -1,6 +1,7 @@
 package ru.sonnyritm.app.presentation.settings
 
 import android.Manifest
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +71,7 @@ import ru.sonnyritm.app.data.healthconnect.HealthConnectManager
 import ru.sonnyritm.app.domain.model.HealthAvailability
 import ru.sonnyritm.app.presentation.AppUiState
 import ru.sonnyritm.app.presentation.MainViewModel
+import java.time.LocalDate
 
 @Composable
 fun SettingsScreen(
@@ -85,6 +91,17 @@ fun SettingsScreen(
         PermissionController.createRequestPermissionResultContract()
     ) { granted ->
         if (granted.isNotEmpty()) viewModel.importHealth() else viewModel.refreshHealth()
+    }
+    var pendingRestore by remember { mutableStateOf<Uri?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportBackup(uri)
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        pendingRestore = uri
     }
 
     AppBackground {
@@ -243,6 +260,37 @@ fun SettingsScreen(
             item {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Shield, null, tint = Success, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.size(10.dp))
+                            Text("Резервная копия", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Экспорт в JSON: история сна, будильники, самочувствие и настройки. Файл создаётся локально, без сервера и аккаунта.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        SecondaryButton("Экспортировать данные", Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudUpload) {
+                            exportLauncher.launch("sleep-rhythm-backup-${LocalDate.now()}.json")
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        SecondaryButton("Восстановить из файла", Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudDownload) {
+                            importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Перед восстановлением файл проверяется. Дубликаты пропускаются, поэтому повторный импорт безопасен.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                        )
+                    }
+                }
+            }
+            item {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column {
                         SettingRow(
                             "История сна",
                             "${state.nights.size} записей",
@@ -286,6 +334,27 @@ fun SettingsScreen(
             }
             item { Spacer(Modifier.height(24.dp).navigationBarsPadding()) }
         }
+    }
+    val restoreUri = pendingRestore
+    if (restoreUri != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("Восстановить данные?") },
+            text = {
+                Text(
+                    "Записи из файла будут добавлены. Существующие ночи, будильники и самочувствие с теми же датами останутся без изменений — дубликаты не создаются. Настройки профиля будут обновлены данными из файла."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingRestore = null
+                    viewModel.importBackup(restoreUri)
+                }) { Text("Восстановить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestore = null }) { Text("Отмена") }
+            },
+        )
     }
 }
 

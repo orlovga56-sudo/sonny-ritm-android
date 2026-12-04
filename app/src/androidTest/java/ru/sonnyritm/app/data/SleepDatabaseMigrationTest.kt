@@ -1,0 +1,63 @@
+package ru.sonnyritm.app.data
+
+import androidx.room.testing.MigrationTestHelper
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import ru.sonnyritm.app.data.local.SleepDatabase
+
+@RunWith(AndroidJUnit4::class)
+class SleepDatabaseMigrationTest {
+    private val databaseName = "migration-test.db"
+
+    @get:Rule
+    val helper = MigrationTestHelper(
+        InstrumentationRegistry.getInstrumentation(),
+        SleepDatabase::class.java,
+    )
+
+    @Test
+    fun migrate2To3KeepsExistingNightAndAddsStageColumns() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase(databaseName)
+
+        val old = helper.createDatabase(databaseName, 2)
+        old.execSQL(
+            "INSERT INTO sleep_nights " +
+                "(nightDate, bedTime, wakeTime, lastActivity, inactivityMinutes, estimatedSleepMinutes, " +
+                "awakenings, confidence, source, note) VALUES " +
+                "('2026-12-02', 1000, 2000, NULL, 300, 280, 1, 'MEDIUM', 'AUTO', 'old record')"
+        )
+        old.execSQL(
+            "INSERT INTO sleep_intervals (nightId, start, end) VALUES (1, 1000, 1500)"
+        )
+        old.close()
+
+        val migrated = helper.runMigrationsAndValidate(
+            databaseName,
+            3,
+            true,
+            SleepDatabase.MIGRATION_2_3,
+        )
+        migrated.query(
+            "SELECT nightDate, estimatedSleepMinutes, manuallyEdited, deepSleepMinutes, note " +
+                "FROM sleep_nights WHERE id = 1"
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("2026-12-02", cursor.getString(0))
+            assertEquals(280, cursor.getInt(1))
+            assertEquals(0, cursor.getInt(2))
+            assertTrue(cursor.isNull(3))
+            assertEquals("old record", cursor.getString(4))
+        }
+        migrated.query("SELECT COUNT(*) FROM sleep_intervals").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1, cursor.getInt(0))
+        }
+        migrated.close()
+    }
+}

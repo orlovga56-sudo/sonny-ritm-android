@@ -54,6 +54,8 @@ import ru.sonnyritm.app.core.design.formatClock
 import ru.sonnyritm.app.core.design.formatDate
 import ru.sonnyritm.app.core.design.formatMinutes
 import ru.sonnyritm.app.presentation.AppUiState
+import ru.sonnyritm.app.presentation.explanation
+import ru.sonnyritm.app.presentation.label
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -135,7 +137,22 @@ fun HomeScreen(
                                         style = MaterialTheme.typography.displayMedium,
                                         color = TextPrimary,
                                     )
-                                    Text("приблизительная продолжительность", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                    Text(
+                                        "продолжительность сна · ${night.dataQuality.label()}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextSecondary,
+                                    )
+                                } else if (night != null && night.inBedMinutes > 0) {
+                                    Text(
+                                        formatMinutes(night.inBedMinutes),
+                                        style = MaterialTheme.typography.displayMedium,
+                                        color = TextPrimary,
+                                    )
+                                    Text(
+                                        "время в постели · продолжительность сна неизвестна",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Orange,
+                                    )
                                 } else {
                                     Text("Нет точных данных", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
                                     Text(
@@ -174,7 +191,8 @@ fun HomeScreen(
                             Icon(Icons.Rounded.AutoAwesome, null, tint = Orange, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))
                             Text(
-                                "Показатели приблизительные: выключенный экран не всегда означает сон.",
+                                night?.dataQuality?.explanation()
+                                    ?: "Показатели приблизительные: выключенный экран не всегда означает сон.",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextSecondary,
                                 modifier = Modifier.weight(1f),

@@ -27,8 +27,8 @@ class SleepAggregationWorker(
         if (!app.container.usageTracker.hasAccess()) return Result.success()
         val result = app.container.usageTracker.detectLastNight(Instant.now(), settings.sleepLatencyMinutes)
         if (!result.hasReliableData) return Result.success()
-        val existing = app.container.sleepRepository.getLastNight()
-        if (existing?.date == result.date) return Result.success()
+        val existing = app.container.sleepRepository.getNight(result.date)
+        if (existing != null) return Result.success()
         val night = SleepNight(
             date = result.date,
             bedTime = result.bedTime!!,

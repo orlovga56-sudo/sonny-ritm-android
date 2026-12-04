@@ -12,9 +12,11 @@ interface SleepRepository {
     fun observeNights(): Flow<List<SleepNight>>
     fun observeLastNight(): Flow<SleepNight?>
     suspend fun getLastNight(): SleepNight?
+    suspend fun getNight(date: LocalDate): SleepNight?
+    suspend fun getAllNights(): List<SleepNight>
     suspend fun saveNight(night: SleepNight): Long
     suspend fun deleteNight(id: Long)
-    suspend fun updateNightTimes(id: Long, bedTime: Instant, wakeTime: Instant)
+    suspend fun updateNight(night: SleepNight)
     suspend fun calculateStats(from: LocalDate, to: LocalDate): SleepStats
 }
 
@@ -41,5 +43,8 @@ interface SettingsRepository {
 
 interface HealthConnectRepository {
     suspend fun availability(): ru.sonnyritm.app.domain.model.HealthAvailability
-    suspend fun importLastNight(): ru.sonnyritm.app.domain.model.HealthSleepImport?
+    suspend fun importLastNight(
+        now: Instant = Instant.now(),
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ): ru.sonnyritm.app.domain.model.HealthImportOutcome
 }
