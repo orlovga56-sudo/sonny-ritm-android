@@ -38,7 +38,6 @@ data class Alarm(
     val days: Set<DayOfWeek> = emptySet(),
     val soundKey: String = "dawn_light",
     val volume: Float = 0.8f,
-    val vibrate: Boolean = true,
     val gradual: Boolean = true,
     val windowMinutes: Int = 0,
     val enabled: Boolean = true,

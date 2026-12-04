@@ -95,7 +95,6 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra("soundKey", alarm.soundKey)
             putExtra("volume", alarm.volume)
             putExtra("gradual", alarm.gradual)
-            putExtra("vibrate", alarm.vibrate)
             putExtra("hour", alarm.hour)
             putExtra("minute", alarm.minute)
             putExtra("wakeMinutes", alarm.windowMinutes)

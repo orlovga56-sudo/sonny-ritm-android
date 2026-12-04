@@ -33,6 +33,7 @@ import java.time.ZoneId
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val database = Room.databaseBuilder(appContext, SleepDatabase::class.java, "sleep_rhythm.db")
+        .addMigrations(SleepDatabase.MIGRATION_1_2)
         .build()
 
     val sleepRepository: SleepRepository = SleepRepositoryImpl(database.sleepDao(), database.wellbeingDao())

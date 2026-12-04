@@ -16,13 +16,18 @@ import ru.sonnyritm.app.domain.model.Alarm
 import ru.sonnyritm.app.presentation.alarm.AlarmActiveActivity
 
 object NotificationHelper {
-    const val ALARM_CHANNEL = "alarm_channel"
+    // A new id is required: Android keeps vibration settings of an existing
+    // channel forever, so an upgraded install would keep vibrating otherwise.
+    const val ALARM_CHANNEL = "alarm_channel_v2"
+    private const val LEGACY_ALARM_CHANNEL = "alarm_channel"
     const val SLEEP_CHANNEL = "sleep_channel"
     const val ALARM_NOTIFICATION_ID = 7001
     const val SUMMARY_NOTIFICATION_ID = 7002
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
+        // The alarm sound is played by AlarmService, so the channel itself is
+        // silent and never vibrates.
         val alarm = NotificationChannel(
             ALARM_CHANNEL,
             context.getString(R.string.alarm_channel_name),
@@ -31,17 +36,28 @@ object NotificationHelper {
             description = context.getString(R.string.alarm_channel_description)
             setBypassDnd(true)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-            enableVibration(true)
+            enableVibration(false)
+            setVibrationPattern(null)
+            setSound(null, null)
         }
         val sleep = NotificationChannel(
             SLEEP_CHANNEL,
             context.getString(R.string.sleep_channel_name),
             NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply { description = context.getString(R.string.sleep_channel_description) }
+        ).apply {
+            description = context.getString(R.string.sleep_channel_description)
+            enableVibration(false)
+            setVibrationPattern(null)
+        }
         manager.createNotificationChannels(listOf(alarm, sleep))
+        runCatching { manager.deleteNotificationChannel(LEGACY_ALARM_CHANNEL) }
     }
 
-    fun alarmNotification(context: Context, alarm: Alarm): android.app.Notification {
+    fun alarmNotification(
+        context: Context,
+        alarm: Alarm,
+        alarmVolumeMuted: Boolean = false,
+    ): android.app.Notification {
         ensureChannels(context)
         val fullScreen = Intent(context, AlarmActiveActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -50,7 +66,6 @@ object NotificationHelper {
             putExtra("soundKey", alarm.soundKey)
             putExtra("volume", alarm.volume)
             putExtra("gradual", alarm.gradual)
-            putExtra("vibrate", alarm.vibrate)
             putExtra("hour", alarm.hour)
             putExtra("minute", alarm.minute)
             putExtra("wakeMinutes", alarm.windowMinutes)
@@ -84,7 +99,13 @@ object NotificationHelper {
         return NotificationCompat.Builder(context, ALARM_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(alarm.label.ifBlank { "Сонный Ритм" })
-            .setContentText("Пора просыпаться · ${alarm.timeText}")
+            .setContentText(
+                if (alarmVolumeMuted) {
+                    "Звук выключен в системе · включите громкость будильника"
+                } else {
+                    "Пора просыпаться · ${alarm.timeText}"
+                }
+            )
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

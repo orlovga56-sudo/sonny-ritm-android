@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -211,11 +210,6 @@ private fun AlarmCard(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Rounded.MusicNote, null, tint = TextSecondary, modifier = Modifier.size(16.dp))
                 Text(soundNames.firstOrNull { it.first == alarm.soundKey }?.second ?: alarm.soundKey, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                if (alarm.vibrate) {
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Rounded.Vibration, null, tint = TextSecondary, modifier = Modifier.size(16.dp))
-                    Text("вибрация", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                }
             }
             Spacer(Modifier.height(8.dp))
             Row {
@@ -242,7 +236,6 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
     var days by remember { mutableStateOf(initial.days) }
     var sound by remember { mutableStateOf(initial.soundKey) }
     var volume by remember { mutableStateOf(initial.volume) }
-    var vibrate by remember { mutableStateOf(initial.vibrate) }
     var gradual by remember { mutableStateOf(initial.gradual) }
     var window by remember { mutableStateOf(initial.windowMinutes) }
     var testMode by remember { mutableStateOf(false) }
@@ -276,34 +269,45 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
     fun playPreview(key: String) {
         stopPreview()
         previewError = null
+        val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as? AudioManager
+        val alarmVolume = am?.getStreamVolume(AudioManager.STREAM_ALARM) ?: 0
+        val alarmVolumeMax = am?.getStreamMaxVolume(AudioManager.STREAM_ALARM) ?: 0
+        if (alarmVolumeMax <= 0 || alarmVolume <= 0) {
+            previewError = "Системная громкость будильника выключена (0%). Приложение не меняет её само — увеличьте громкость будильника, чтобы услышать звук."
+            return
+        }
         val resId = when (key) {
             "soft_rain" -> R.raw.soft_rain
             "morning_bells" -> R.raw.morning_bells
             else -> R.raw.dawn_light
         }
-        val mp = try {
-            MediaPlayer.create(context, resId)
-        } catch (e: Exception) {
-            Log.e("AlarmScreen", "preview create failed key=$key", e)
-            null
-        }
-        if (mp == null) {
-            previewError = "Не удалось открыть звук «${soundNames.firstOrNull { it.first == key }?.second ?: key}». Файл повреждён или отсутствует."
-            return
-        }
+        // Audio attributes must be set before the data source is prepared;
+        // MediaPlayer.create() would prepare with the default media stream.
+        val mp = MediaPlayer()
         try {
-            mp.isLooping = !testMode
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
+            val afd = context.resources.openRawResourceFd(resId)
+                ?: throw IllegalStateException("No file descriptor for raw resource $resId")
+            afd.use { mp.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
             mp.setOnErrorListener { _, what, extra ->
                 Log.e("AlarmScreen", "preview error what=$what extra=$extra key=$key")
                 previewError = "Не удалось воспроизвести звук. Попробуйте другой."
                 true
             }
+            mp.prepare()
+        } catch (e: Exception) {
+            Log.e("AlarmScreen", "preview preparation failed key=$key", e)
+            runCatching { mp.release() }
+            previewError = "Не удалось открыть звук «${soundNames.firstOrNull { it.first == key }?.second ?: key}». Файл повреждён или отсутствует."
+            return
+        }
+        try {
+            mp.isLooping = !testMode
             val start = 0.05f
             val target = volume
             mp.setVolume(if (testMode) start else 0.5f, if (testMode) start else 0.5f)
@@ -412,7 +416,13 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                 }
                 Text("Громкость ${(volume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 Slider(value = volume, onValueChange = { volume = it }, valueRange = 0.2f..1f)
-                if (deviceAlarmVolume < 0.3f) {
+                if (deviceAlarmVolume <= 0f) {
+                    Text(
+                        "Системная громкость будильника выключена (0%). Приложение не меняет её само: увеличьте громкость канала «Будильник», иначе сигнал будет беззвучным.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Orange,
+                    )
+                } else if (deviceAlarmVolume < 0.3f) {
                     Text(
                         "Системная громкость будильника низкая (${(deviceAlarmVolume * 100).toInt()}%). Поднимите её — приложение не меняет системную громкость само.",
                         style = MaterialTheme.typography.bodySmall,
@@ -453,10 +463,6 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                 if (testMode) {
                     Text("Тест: громкость за 12 секунд вырастет с минимума до выбранной", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Вибрация", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = vibrate, onCheckedChange = { vibrate = it })
-                }
                 Text("Отложить на ${snooze} мин", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 Slider(value = snooze.toFloat(), onValueChange = { snooze = it.toInt() }, valueRange = 5f..30f, steps = 4)
                 Text(
@@ -480,7 +486,6 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                             days = days,
                             soundKey = sound,
                             volume = volume,
-                            vibrate = vibrate,
                             gradual = gradual,
                             windowMinutes = window,
                             repeatWeekly = repeat,

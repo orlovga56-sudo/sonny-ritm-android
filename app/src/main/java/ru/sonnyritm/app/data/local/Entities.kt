@@ -66,7 +66,6 @@ data class AlarmEntity(
     val daysMask: Int,
     val soundKey: String,
     val volume: Float,
-    val vibrate: Boolean,
     val gradual: Boolean,
     val windowMinutes: Int,
     val enabled: Boolean,

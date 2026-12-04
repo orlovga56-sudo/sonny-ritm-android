@@ -6,15 +6,11 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import ru.sonnyritm.app.R
@@ -32,7 +28,6 @@ class AlarmService : Service() {
     }
 
     private var player: MediaPlayer? = null
-    private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var alarm: Alarm? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -89,7 +84,6 @@ class AlarmService : Service() {
         val soundKey = intent.getStringExtra("soundKey") ?: "dawn_light"
         val volume = intent.getFloatExtra("volume", 0.8f)
         val gradual = intent.getBooleanExtra("gradual", true)
-        val vibrate = intent.getBooleanExtra("vibrate", true)
         val hour = intent.getIntExtra("hour", 7)
         val minute = intent.getIntExtra("minute", 0)
         val snooze = intent.getIntExtra("snoozeMinutes", 10)
@@ -105,12 +99,18 @@ class AlarmService : Service() {
             volume = volume,
             gradual = gradual,
             windowMinutes = wakeMinutes,
-            vibrate = vibrate,
             snoozeMinutes = snooze,
         )
         alarm = model
         currentAlarmId = id
-        startForeground(NotificationHelper.ALARM_NOTIFICATION_ID, NotificationHelper.alarmNotification(this, model))
+        val alarmVolumeMuted = isAlarmStreamMuted()
+        if (alarmVolumeMuted) {
+            Log.w("AlarmService", "Alarm stream volume is 0: playback will be silent until the user raises it")
+        }
+        startForeground(
+            NotificationHelper.ALARM_NOTIFICATION_ID,
+            NotificationHelper.alarmNotification(this, model, alarmVolumeMuted),
+        )
         requestAudioFocus()
         startPlayback(model, startFull)
         acquireWakeLock()
@@ -122,32 +122,15 @@ class AlarmService : Service() {
         runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
-        vibrator?.cancel()
         val resId = when (model.soundKey) {
             "soft_rain" -> R.raw.soft_rain
             "morning_bells" -> R.raw.morning_bells
             else -> R.raw.dawn_light
         }
-        val created = try {
-            MediaPlayer.create(this, resId)
-        } catch (e: Exception) {
-            Log.e("AlarmService", "MediaPlayer.create failed for soundKey=${model.soundKey}", e)
-            null
-        }
+        val created = createPlayer(resId, model.soundKey)
         Log.d("AlarmService", "startPlayback soundKey=${model.soundKey} resId=$resId created=${created != null} startFull=$startFull wakeMinutes=${model.windowMinutes}")
         if (created != null) {
             created.isLooping = true
-            runCatching { created.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK) }
-            created.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            created.setOnErrorListener { _, what, extra ->
-                Log.e("AlarmService", "MediaPlayer error what=$what extra=$extra soundKey=${model.soundKey}")
-                true
-            }
             val wake = !startFull && model.gradual && model.windowMinutes > 0
             val startVolume = when {
                 startFull -> model.volume
@@ -172,18 +155,50 @@ class AlarmService : Service() {
                 runCatching { created.release() }
             }
         }
-        if (model.vibrate) startVibration()
     }
 
-    private fun startVibration() {
-        vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(VIBRATOR_SERVICE) as? Vibrator
+    /**
+     * Audio attributes are applied to a fresh player before the data source is
+     * prepared. MediaPlayer.create() prepares with default (media) attributes,
+     * which is why the alarm used to follow the media stream instead of the
+     * alarm stream and could be muted by silent mode.
+     */
+    private fun createPlayer(resId: Int, soundKey: String): MediaPlayer? {
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val candidate = MediaPlayer()
+        return try {
+            candidate.setAudioAttributes(attributes)
+            candidate.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
+            val afd = resources.openRawResourceFd(resId)
+                ?: throw IllegalStateException("No file descriptor for raw resource $resId")
+            afd.use { candidate.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+            candidate.setOnErrorListener { _, what, extra ->
+                Log.e("AlarmService", "MediaPlayer error what=$what extra=$extra soundKey=$soundKey")
+                true
+            }
+            candidate.prepare()
+            candidate
+        } catch (e: Exception) {
+            Log.e("AlarmService", "MediaPlayer preparation failed for soundKey=$soundKey", e)
+            runCatching { candidate.release() }
+            null
         }
-        val pattern = longArrayOf(0, 700, 700)
-        vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+    }
+
+    /**
+     * The app never raises the user's alarm stream volume. If it is set to
+     * zero we keep the player alive so raising the volume during the alarm
+     * works, but the notification and logs explain why nothing is audible.
+     */
+    private fun isAlarmStreamMuted(): Boolean {
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return false
+        return runCatching {
+            am.getStreamMaxVolume(AudioManager.STREAM_ALARM) <= 0 ||
+                am.getStreamVolume(AudioManager.STREAM_ALARM) <= 0
+        }.getOrDefault(false)
     }
 
     private fun acquireWakeLock() {
@@ -232,7 +247,6 @@ class AlarmService : Service() {
         runCatching { if (player?.isPlaying == true) player?.stop() }
         runCatching { player?.release() }
         player = null
-        vibrator?.cancel()
         abandonAudioFocus()
         wakeLock?.let {
             runCatching { if (it.isHeld) it.release() }
