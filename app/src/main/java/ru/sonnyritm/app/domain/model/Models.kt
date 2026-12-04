@@ -97,6 +97,12 @@ data class HealthSleepImport(
     val sourceLabel: String,
 )
 
+data class WakeSchedule(
+    val wakeAt: Instant,
+    val mainAt: Instant,
+    val rampMillis: Long,
+)
+
 object AlarmMath {
     fun nextTrigger(alarm: Alarm, now: Instant, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Instant? {
         if (!alarm.enabled) return null
@@ -108,6 +114,45 @@ object AlarmMath {
             if (candidate.isAfter(now)) return candidate
         }
         return null
+    }
+
+    /**
+     * Soft wake must start [Alarm.windowMinutes] before the main alarm.
+     * If the user sets an alarm that is already inside the window, wake starts
+     * immediately and ramps for the remaining time, so it still reaches the
+     * target volume by the main trigger.
+     */
+    fun wakeSchedule(
+        alarm: Alarm,
+        now: Instant,
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ): WakeSchedule? {
+        if (!alarm.enabled || !alarm.gradual || alarm.windowMinutes <= 0) return null
+        val main = nextTrigger(alarm, now, zone) ?: return null
+        val wakeAt = main.minusSeconds(alarm.windowMinutes * 60L)
+        return if (wakeAt.isAfter(now)) {
+            WakeSchedule(wakeAt, main, alarm.windowMinutes * 60_000L)
+        } else {
+            val remaining = main.toEpochMilli() - now.toEpochMilli()
+            WakeSchedule(now, main, remaining.coerceAtLeast(10_000L))
+        }
+    }
+
+    /**
+     * A wake broadcast is only valid if the alarm still exists, is enabled,
+     * still has Smart Wake enabled and the broadcast is inside its wake window.
+     * A stale PendingIntent (changed time, deleted alarm, reboot) must not play.
+     */
+    fun isWakeDue(
+        alarm: Alarm,
+        now: Instant,
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ): Boolean {
+        if (!alarm.enabled || !alarm.gradual || alarm.windowMinutes <= 0) return false
+        val main = nextTrigger(alarm, now, zone) ?: return false
+        val wakeAt = main.minusSeconds(alarm.windowMinutes * 60L)
+        val earliest = wakeAt.minusSeconds(120)
+        return !now.isBefore(earliest) && now.isBefore(main)
     }
 
     fun dayMask(days: Set<DayOfWeek>): Int = days.fold(0) { acc, d -> acc or (1 shl (d.value - 1)) }

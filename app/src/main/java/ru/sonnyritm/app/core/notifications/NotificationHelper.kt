@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import ru.sonnyritm.app.MainActivity
 import ru.sonnyritm.app.R
@@ -21,7 +22,6 @@ object NotificationHelper {
     const val SUMMARY_NOTIFICATION_ID = 7002
 
     fun ensureChannels(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java)
         val alarm = NotificationChannel(
             ALARM_CHANNEL,
@@ -51,6 +51,10 @@ object NotificationHelper {
             putExtra("volume", alarm.volume)
             putExtra("gradual", alarm.gradual)
             putExtra("vibrate", alarm.vibrate)
+            putExtra("hour", alarm.hour)
+            putExtra("minute", alarm.minute)
+            putExtra("wakeMinutes", alarm.windowMinutes)
+            putExtra("startFull", true)
             putExtra("snoozeMinutes", alarm.snoozeMinutes)
             putExtra("fullScreen", true)
         }
@@ -108,14 +112,14 @@ object NotificationHelper {
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
-        val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.POST_NOTIFICATIONS,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (canNotify && (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled())
-        ) {
-            androidx.core.app.NotificationManagerCompat.from(context).notify(SUMMARY_NOTIFICATION_ID, notification)
-        }    }
+        val canNotify = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.POST_NOTIFICATIONS,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        if (canNotify) {
+            NotificationManagerCompat.from(context).notify(SUMMARY_NOTIFICATION_ID, notification)
+        }
+    }
 }

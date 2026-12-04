@@ -3,11 +3,14 @@ package ru.sonnyritm.app.core.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import ru.sonnyritm.app.SleepRhythmApp
+import ru.sonnyritm.app.domain.model.Alarm
+import ru.sonnyritm.app.domain.model.AlarmMath
 import java.time.Instant
 
 class AlarmReceiver : BroadcastReceiver() {
@@ -15,6 +18,7 @@ class AlarmReceiver : BroadcastReceiver() {
         const val ACTION_FIRE = "ru.sonnyritm.app.ALARM_FIRE"
         const val ACTION_SNOOZE_FIRE = "ru.sonnyritm.app.ALARM_SNOOZE_FIRE"
         const val ACTION_WAKE = "ru.sonnyritm.app.ALARM_WAKE"
+        private const val TAG = "AlarmReceiver"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -22,67 +26,87 @@ class AlarmReceiver : BroadcastReceiver() {
         val app = context.applicationContext as SleepRhythmApp
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (intent.action == ACTION_WAKE) {
-                    startService(context, intent)
-                    return@launch
+                when (intent.action) {
+                    ACTION_WAKE -> handleWake(context, app, intent)
+                    ACTION_SNOOZE_FIRE -> handleSnooze(context, app, intent)
+                    else -> handleMainFire(context, app, intent)
                 }
-                if (intent.action == ACTION_SNOOZE_FIRE) {
-                    startService(context, intent)
-                    return@launch
-                }
-                val id = intent.getLongExtra("alarmId", -1)
-                if (id <= 0) return@launch
-                val alarm = app.container.alarmRepository.getAlarm(id) ?: return@launch
-                if (!alarm.enabled) return@launch
-                app.container.alarmRepository.markTriggered(id, Instant.now())
-                val serviceIntent = Intent(context, AlarmService::class.java).apply {
-                    action = AlarmService.ACTION_START
-                    putExtra("alarmId", alarm.id)
-                    putExtra("label", alarm.label)
-                    putExtra("soundKey", alarm.soundKey)
-                    putExtra("volume", alarm.volume)
-                    putExtra("gradual", alarm.gradual)
-                    putExtra("vibrate", alarm.vibrate)
-                    putExtra("hour", alarm.hour)
-                    putExtra("minute", alarm.minute)
-                    putExtra("wakeMinutes", alarm.windowMinutes)
-                    putExtra("snoozeMinutes", alarm.snoozeMinutes)
-                    putExtra("startFull", true)
-                }
-                try {
-                    ContextCompat.startForegroundService(context, serviceIntent)
-                } catch (_: Exception) {
-                    context.startService(serviceIntent)
-                }
-                if (alarm.repeatWeekly && alarm.days.isNotEmpty()) {
-                    app.container.alarmScheduler.schedule(alarm)
-                } else {
-                    app.container.alarmRepository.setEnabled(id, false)
-                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to handle ${intent.action}", e)
             } finally {
                 pending.finish()
             }
         }
     }
 
-    private fun startService(context: Context, intent: Intent) {
+    /**
+     * The wake alarm is only a helper: always re-read the alarm from Room.
+     * A pending intent created before the user changed or deleted the alarm
+     * must not start playback. The main alarm is scheduled independently.
+     */
+    private suspend fun handleWake(context: Context, app: SleepRhythmApp, intent: Intent) {
+        val now = Instant.now()
+        val id = intent.getLongExtra("alarmId", -1)
+        if (id <= 0) return
+        val alarm = app.container.alarmRepository.getAlarm(id)
+        if (alarm == null) {
+            Log.w(TAG, "Wake ignored: alarm $id no longer exists")
+            return
+        }
+        if (!AlarmMath.isWakeDue(alarm, now)) {
+            Log.w(TAG, "Wake ignored: alarm $id is disabled, changed or outside its wake window")
+            return
+        }
+        val main = AlarmMath.nextTrigger(alarm, now) ?: return
+        val rampMs = (main.toEpochMilli() - now.toEpochMilli()).coerceAtLeast(10_000L)
+        Log.d(TAG, "Wake accepted for alarm $id, rampMs=$rampMs")
+        startAlarmService(context, alarm, startFull = false, rampMs = rampMs)
+    }
+
+    private suspend fun handleSnooze(context: Context, app: SleepRhythmApp, intent: Intent) {
+        val id = intent.getLongExtra("alarmId", -1)
+        if (id <= 0) return
+        // A snooze is allowed even for a one-shot alarm that was disabled after
+        // its first fire, but never for an alarm that has been deleted.
+        val alarm = app.container.alarmRepository.getAlarm(id) ?: return
+        startAlarmService(context, alarm, startFull = true, rampMs = null)
+    }
+
+    private suspend fun handleMainFire(context: Context, app: SleepRhythmApp, intent: Intent) {
+        val id = intent.getLongExtra("alarmId", -1)
+        if (id <= 0) return
+        val alarm = app.container.alarmRepository.getAlarm(id) ?: return
+        if (!alarm.enabled) return
+        app.container.alarmRepository.markTriggered(id, Instant.now())
+        startAlarmService(context, alarm, startFull = true, rampMs = null)
+        if (alarm.repeatWeekly) {
+            // Empty days means "every day"; selected days are filtered by AlarmMath.
+            app.container.alarmScheduler.schedule(alarm)
+        } else {
+            app.container.alarmRepository.setEnabled(id, false)
+        }
+    }
+
+    private fun startAlarmService(context: Context, alarm: Alarm, startFull: Boolean, rampMs: Long?) {
         val serviceIntent = Intent(context, AlarmService::class.java).apply {
             action = AlarmService.ACTION_START
-            putExtra("alarmId", intent.getLongExtra("alarmId", -1))
-            putExtra("label", intent.getStringExtra("label"))
-            putExtra("soundKey", intent.getStringExtra("soundKey"))
-            putExtra("volume", intent.getFloatExtra("volume", 0.8f))
-            putExtra("gradual", intent.getBooleanExtra("gradual", true))
-            putExtra("vibrate", intent.getBooleanExtra("vibrate", true))
-            putExtra("hour", intent.getIntExtra("hour", 7))
-            putExtra("minute", intent.getIntExtra("minute", 0))
-            putExtra("wakeMinutes", intent.getIntExtra("wakeMinutes", 0))
-            putExtra("snoozeMinutes", intent.getIntExtra("snoozeMinutes", 10))
-            putExtra("startFull", intent.action != AlarmReceiver.ACTION_WAKE)
+            putExtra("alarmId", alarm.id)
+            putExtra("label", alarm.label)
+            putExtra("soundKey", alarm.soundKey)
+            putExtra("volume", alarm.volume)
+            putExtra("gradual", alarm.gradual)
+            putExtra("vibrate", alarm.vibrate)
+            putExtra("hour", alarm.hour)
+            putExtra("minute", alarm.minute)
+            putExtra("wakeMinutes", alarm.windowMinutes)
+            putExtra("snoozeMinutes", alarm.snoozeMinutes)
+            putExtra("startFull", startFull)
+            if (rampMs != null) putExtra("rampMs", rampMs)
         }
         try {
             ContextCompat.startForegroundService(context, serviceIntent)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "startForegroundService failed, falling back to startService", e)
             context.startService(serviceIntent)
         }
     }

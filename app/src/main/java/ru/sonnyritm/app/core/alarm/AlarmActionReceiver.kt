@@ -3,6 +3,7 @@ package ru.sonnyritm.app.core.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,8 @@ class AlarmActionReceiver : BroadcastReceiver() {
                             intent.getIntExtra("snoozeMinutes", alarm.snoozeMinutes),
                         )
                     }
+                } catch (e: Exception) {
+                    Log.e("AlarmActionReceiver", "Snooze failed", e)
                 } finally {
                     context.stopService(Intent(context, AlarmService::class.java))
                     NotificationManagerCompat.from(context).cancel(NotificationHelper.ALARM_NOTIFICATION_ID)

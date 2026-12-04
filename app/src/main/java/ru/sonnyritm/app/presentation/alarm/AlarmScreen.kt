@@ -187,7 +187,7 @@ private fun AlarmCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(alarm.timeText, style = MaterialTheme.typography.displayMedium, color = if (alarm.enabled) TextPrimary else TextSecondary)
                         Spacer(Modifier.width(10.dp))
-                        if (alarm.windowMinutes > 0) Pill("окно ${alarm.windowMinutes} мин", Sky)
+                        if (alarm.gradual && alarm.windowMinutes > 0) Pill("окно ${alarm.windowMinutes} мин", Sky)
                     }
                     Text(
                         alarm.label,
@@ -258,13 +258,17 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
     }
     var previewPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
+    val previewHandler = remember { Handler(Looper.getMainLooper()) }
+    var previewRunnable by remember { mutableStateOf<Runnable?>(null) }
 
     fun stopPreview() {
+        previewRunnable?.let { previewHandler.removeCallbacks(it) }
+        previewRunnable = null
         val mp = previewPlayer
         previewPlayer = null
         mp?.let {
-            try { it.stop() } catch (_: Exception) {}
-            try { it.release() } catch (_: Exception) {}
+            runCatching { if (it.isPlaying) it.stop() }
+            runCatching { it.release() }
             Log.d("AlarmScreen", "preview stopped")
         }
     }
@@ -280,7 +284,6 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
         val mp = try {
             MediaPlayer.create(context, resId)
         } catch (e: Exception) {
-            e.printStackTrace()
             Log.e("AlarmScreen", "preview create failed key=$key", e)
             null
         }
@@ -296,39 +299,53 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
+            mp.setOnErrorListener { _, what, extra ->
+                Log.e("AlarmScreen", "preview error what=$what extra=$extra key=$key")
+                previewError = "Не удалось воспроизвести звук. Попробуйте другой."
+                true
+            }
+            val start = 0.05f
+            val target = volume
+            mp.setVolume(if (testMode) start else 0.5f, if (testMode) start else 0.5f)
+            mp.start()
+            previewPlayer = mp
             if (testMode) {
-                val handler = Handler(Looper.getMainLooper())
-                val start = 0.05f
-                val target = volume
                 val totalMs = 12_000L
                 val startAt = android.os.SystemClock.elapsedRealtime()
                 val step = object : Runnable {
                     private var ticks = 0
                     override fun run() {
+                        // The player may have been released while this tick was queued.
+                        if (previewPlayer !== mp) return
                         val progress = ((android.os.SystemClock.elapsedRealtime() - startAt) / totalMs.toFloat()).coerceIn(0f, 1f)
                         val v = (start + (target - start) * progress).coerceIn(start, target)
-                        mp.setVolume(v, v)
+                        runCatching { mp.setVolume(v, v) }
                         ticks++
                         if (ticks % 5 == 0) Log.d("AlarmScreen", "testRamp volume=${"%.2f".format(v)} progress=${"%.2f".format(progress)}")
-                        if (progress < 1f) handler.postDelayed(this, 200) else mp.setVolume(target, target)
+                        if (progress < 1f) {
+                            previewHandler.postDelayed(this, 200)
+                        } else if (previewPlayer === mp) {
+                            runCatching { mp.setVolume(target, target) }
+                        }
                     }
                 }
-                handler.post(step)
-            } else {
-                mp.setVolume(0.5f, 0.5f)
+                previewRunnable = step
+                previewHandler.post(step)
             }
-            mp.start()
-            previewPlayer = mp
             Log.d("AlarmScreen", "preview started key=$key isPlaying=${mp.isPlaying}")
         } catch (e: Exception) {
-            try { mp.release() } catch (_: Exception) {}
+            stopPreview()
+            runCatching { mp.release() }
             Log.e("AlarmScreen", "preview start failed key=$key", e)
             previewError = "Не удалось воспроизвести звук «${soundNames.firstOrNull { it.first == key }?.second ?: key}». Попробуйте другой звук."
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose { stopPreview() }
+        onDispose {
+            previewHandler.removeCallbacksAndMessages(null)
+            stopPreview()
+        }
     }
 
     AlertDialog(

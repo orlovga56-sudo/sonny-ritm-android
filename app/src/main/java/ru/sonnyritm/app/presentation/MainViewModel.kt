@@ -183,7 +183,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val id = container.alarmRepository.saveAlarm(alarm)
             val saved = alarm.copy(id = if (id > 0) id else alarm.id)
             val outcome = container.alarmScheduler.schedule(saved)
-            if (!saved.enabled) stopAlarmPlayback()
+            // If the user changed or disabled the alarm that is ringing right
+            // now, stop the old playback instead of leaving stale audio.
+            if (!saved.enabled || AlarmService.currentAlarmId == saved.id) stopAlarmPlayback()
             _ui.update { it.copy(message = outcome.warning ?: "Будильник сохранён") }
         }
     }

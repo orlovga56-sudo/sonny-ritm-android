@@ -28,40 +28,61 @@ class AlarmScheduler(private val context: Context) {
             return ScheduleOutcome(null, true)
         }
         val trigger = AlarmMath.nextTrigger(alarm, now) ?: return ScheduleOutcome(null, true, "Не удалось рассчитать время")
+        // Always drop the previous wake trigger first: it may belong to an older
+        // time, an older window, or Smart Wake that has just been disabled.
+        cancelWake(alarm.id)
         val exact = canScheduleExact()
         val operation = pendingIntent(alarm, trigger)
         val show = showIntent(alarm, trigger)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && exact) {
-            manager.setAlarmClock(AlarmManager.AlarmClockInfo(trigger.toEpochMilli(), show), operation)
-        } else {
+        var scheduledExact = false
+        if (exact) {
+            try {
+                manager.setAlarmClock(AlarmManager.AlarmClockInfo(trigger.toEpochMilli(), show), operation)
+                scheduledExact = true
+            } catch (e: SecurityException) {
+                scheduledExact = false
+            }
+        }
+        if (!scheduledExact) {
             manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger.toEpochMilli(), operation)
         }
-        if (alarm.enabled && alarm.gradual && alarm.windowMinutes > 0) {
-            val wakeTrigger = trigger.minusSeconds(alarm.windowMinutes * 60L)
-            if (wakeTrigger.isAfter(now)) {
+        if (alarm.enabled) {
+            val wake = AlarmMath.wakeSchedule(alarm, now)
+            val alreadyRinging = AlarmService.currentAlarmId == alarm.id && wake != null && !wake.wakeAt.isAfter(now)
+            if (wake != null && !alreadyRinging) {
+                val fireAt = if (wake.wakeAt.isAfter(now)) wake.wakeAt else now.plusSeconds(1)
                 manager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
-                    wakeTrigger.toEpochMilli(),
-                    wakePendingIntent(alarm, wakeTrigger),
+                    fireAt.toEpochMilli(),
+                    wakePendingIntent(alarm, wake.rampMillis),
                 )
             }
         }
         return ScheduleOutcome(
             triggerAt = trigger,
-            exact = exact,
-            warning = if (!exact) "Нет разрешения на точные будильники. Время может сдвинуться." else null,
+            exact = scheduledExact,
+            warning = if (!scheduledExact) "Нет разрешения на точные будильники. Время может сдвинуться." else null,
         )
     }
 
     fun cancel(alarmId: Long) {
-        val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_FIRE)
+        manager.cancel(pendingIntentForId(alarmId))
+        cancelWake(alarmId)
+        cancelSnooze(alarmId)
+    }
+
+    private fun cancelSnooze(alarmId: Long) {
+        val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_SNOOZE_FIRE)
         val pi = PendingIntent.getBroadcast(
             context,
-            alarmId.toInt(),
+            alarmId.toInt() + 300,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         manager.cancel(pi)
+    }
+
+    private fun cancelWake(alarmId: Long) {
         val wakeIntent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_WAKE)
         val wakePi = PendingIntent.getBroadcast(
             context,
@@ -72,17 +93,20 @@ class AlarmScheduler(private val context: Context) {
         manager.cancel(wakePi)
     }
 
-    private fun wakePendingIntent(alarm: Alarm, trigger: Instant): PendingIntent {
+    private fun pendingIntentForId(alarmId: Long): PendingIntent {
+        val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_FIRE)
+        return PendingIntent.getBroadcast(
+            context,
+            alarmId.toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun wakePendingIntent(alarm: Alarm, rampMillis: Long): PendingIntent {
         val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_WAKE)
         intent.putExtra("alarmId", alarm.id)
-        intent.putExtra("label", alarm.label)
-        intent.putExtra("soundKey", alarm.soundKey)
-        intent.putExtra("volume", alarm.volume)
-        intent.putExtra("vibrate", alarm.vibrate)
-        intent.putExtra("hour", alarm.hour)
-        intent.putExtra("minute", alarm.minute)
-        intent.putExtra("wakeMinutes", alarm.windowMinutes)
-        intent.putExtra("snoozeMinutes", alarm.snoozeMinutes)
+        intent.putExtra("rampMs", rampMillis)
         return PendingIntent.getBroadcast(
             context,
             alarm.id.toInt(),
@@ -103,6 +127,7 @@ class AlarmScheduler(private val context: Context) {
             putExtra("vibrate", alarm.vibrate)
             putExtra("hour", alarm.hour)
             putExtra("minute", alarm.minute)
+            putExtra("wakeMinutes", alarm.windowMinutes)
             putExtra("snoozeMinutes", alarm.snoozeMinutes)
         }
         val operation = PendingIntent.getBroadcast(
@@ -112,11 +137,15 @@ class AlarmScheduler(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val show = showIntent(alarm, trigger)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && canScheduleExact()) {
-            manager.setAlarmClock(AlarmManager.AlarmClockInfo(trigger.toEpochMilli(), show), operation)
-        } else {
-            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger.toEpochMilli(), operation)
+        if (canScheduleExact()) {
+            try {
+                manager.setAlarmClock(AlarmManager.AlarmClockInfo(trigger.toEpochMilli(), show), operation)
+                return
+            } catch (_: SecurityException) {
+                // Permission was revoked between the check and the call.
+            }
         }
+        manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger.toEpochMilli(), operation)
     }
 
     private fun pendingIntent(alarm: Alarm, trigger: Instant): PendingIntent {
