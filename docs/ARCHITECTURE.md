@@ -26,8 +26,17 @@ app/src/main/java/ru/sonnyritm/app
 
 ## Данные
 
-- **SleepNight** — дата, bedtime, wakeTime, lastActivity, inactivityMinutes, estimatedSleepMinutes, awakenings, confidence, source (AUTO / MANUAL / HEALTH_CONNECT), intervals, note.
+- **SleepNight** — дата, bedtime, wakeTime, lastActivity, inactivityMinutes, estimatedSleepMinutes (null = неизвестно), awakenings, confidence, source (AUTO / MANUAL / HEALTH_CONNECT), intervals, note, стадии и `manuallyEdited`.
 - **SleepInterval** — независимые интервалы неактивности экрана внутри ночи.
+- **backup_restore_journal** — одна строка на незавершённое восстановление: фаза `STARTED`/`DATABASE_COMMITTED`, предыдущие и целевые настройки в JSON. Настройки находятся в DataStore и не могут участвовать в Room-транзакции, поэтому журнал позволяет при следующем запуске откатить или завершить операцию.
+
+## Резервное копирование
+
+1. Файл декодируется и валидируется целиком до любых изменений.
+2. В Room пишется журнал с фазой `STARTED` и предыдущими/целевыми настройками.
+3. DataStore получает целевые настройки (временный маркер ручного сна сохраняется).
+4. В одной Room-транзакции импортируются ночи, будильники, самочувствие и журнал переводится в `DATABASE_COMMITTED`.
+5. Журнал удаляется. При аварийном завершении `AppContainer.recoverInterruptedRestore()` на старте откатывает настройки для `STARTED` или доводит их до целевых для `DATABASE_COMMITTED`.
 
 ## Алгоритм
 
@@ -39,6 +48,15 @@ app/src/main/java/ru/sonnyritm/app
 ## Будильник
 
 - Точное время: `AlarmManager.setAlarmClock()` с `AlarmClockInfo` и PendingIntent.
+  Без разрешения — `setAndAllowWhileIdle()` с предупреждением в интерфейсе.
+- Smart Wake: отдельный broadcast за окно до основного времени. Он не содержит
+  show-intent и не включает экран; при наличии разрешения планируется
+  `setExactAndAllowWhileIdle()`, иначе — `setAndAllowWhileIdle()`.
 - Ресет: после срабатывания (повтор) или выключения.
-- Рассвет: постепенная громкость через Handler.
-- Reboot/time-change: `BootReceiver` / `TimeChangeReceiver`.
+- Рассвет: постепенная громкость через Handler; сигнал автоматически
+  останавливается через 15 минут.
+- Звук: `USAGE_ALARM`, `AudioFocusRequest`, пауза/возобновление при временной
+  потере фокуса, остановка при постоянной. Ресурсы `MediaPlayer` освобождаются.
+- Reboot/time-change/date-change: `BootReceiver` / `TimeChangeReceiver`.
+- Выдача разрешения на точные будильники: `ExactAlarmPermissionReceiver`
+  пересобирает расписание.

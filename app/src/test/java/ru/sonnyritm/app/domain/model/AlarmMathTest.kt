@@ -6,6 +6,7 @@ import org.junit.Test
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 class AlarmMathTest {
@@ -84,5 +85,38 @@ class AlarmMathTest {
         val wake = AlarmMath.wakeSchedule(alarm, now, ZoneOffset.UTC)!!
         assertEquals(now, wake.wakeAt)
         assertEquals(5 * 60_000L, wake.rampMillis)
+    }
+
+    @Test
+    fun `spring forward gap moves the alarm to the next valid local time`() {
+        val berlin = ZoneId.of("Europe/Berlin")
+        // 2026-03-29 02:30 does not exist: clocks jump from 02:00 to 03:00.
+        val alarm = Alarm(hour = 2, minute = 30)
+        val now = LocalDateTime.of(2026, 3, 29, 0, 0).atZone(berlin).toInstant()
+        val next = AlarmMath.nextTrigger(alarm, now, berlin)!!
+
+        assertEquals(LocalDateTime.of(2026, 3, 29, 3, 30).atZone(berlin).toInstant(), next)
+    }
+
+    @Test
+    fun `wake never schedules a negative ramp`() {
+        val alarm = Alarm(hour = 7, minute = 30, gradual = true, windowMinutes = 30)
+        val now = LocalDateTime.of(2026, 12, 2, 7, 29, 59).toInstant(ZoneOffset.UTC)
+        val wake = AlarmMath.wakeSchedule(alarm, now, ZoneOffset.UTC)!!
+        assertEquals(now, wake.wakeAt)
+        assertEquals(10_000L, wake.rampMillis)
+    }
+
+    @Test
+    fun `selected weekday alarm skips unselected days across a week`() {
+        val alarm = Alarm(
+            hour = 7,
+            minute = 0,
+            days = setOf(DayOfWeek.SUNDAY),
+            repeatWeekly = true,
+        )
+        val monday = LocalDateTime.of(2026, 11, 30, 8, 0).toInstant(ZoneOffset.UTC)
+        val next = AlarmMath.nextTrigger(alarm, monday, ZoneOffset.UTC)
+        assertEquals(LocalDateTime.of(2026, 12, 6, 7, 0).toInstant(ZoneOffset.UTC), next)
     }
 }

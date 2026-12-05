@@ -21,6 +21,8 @@ class AlarmService : Service() {
     companion object {
         const val ACTION_START = "ru.sonnyritm.app.ALARM_SERVICE_START"
         const val ACTION_STOP = "ru.sonnyritm.app.ALARM_SERVICE_STOP"
+        /** A ringing alarm stops on its own instead of draining the battery all day. */
+        const val MAX_RING_MS = 15 * 60 * 1000L
         @Volatile var isRunning: Boolean = false
             private set
         @Volatile var currentAlarmId: Long = -1L
@@ -37,6 +39,12 @@ class AlarmService : Service() {
     private val defaultRampMs = 30_000L
     private var rampTotalMsOverride: Long? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+    private var pausedForFocus = false
+
+    private val autoStop = Runnable {
+        Log.w("AlarmService", "Alarm reached the ${MAX_RING_MS / 60_000} min limit and was stopped")
+        stopSelf()
+    }
 
     private val ramp = object : Runnable {
         override fun run() {
@@ -107,10 +115,28 @@ class AlarmService : Service() {
         if (alarmVolumeMuted) {
             Log.w("AlarmService", "Alarm stream volume is 0: playback will be silent until the user raises it")
         }
-        startForeground(
-            NotificationHelper.ALARM_NOTIFICATION_ID,
-            NotificationHelper.alarmNotification(this, model, alarmVolumeMuted),
+        val notification = NotificationHelper.alarmNotification(
+            this,
+            model,
+            alarmVolumeMuted,
+            // A Smart Wake ramp is a quiet helper: it must not turn the screen
+            // on or open the alarm screen before the main alarm.
+            fullScreen = startFull,
         )
+        try {
+            startForeground(NotificationHelper.ALARM_NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            // Without a foreground notification the process may be killed and
+            // the alarm would silently fail; stop cleanly and log the reason.
+            Log.e("AlarmService", "startForeground failed, alarm cannot run", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        handler.removeCallbacks(autoStop)
+        // A Smart Wake ramp must stay alive until the main alarm replaces it,
+        // otherwise a 30-minute window would go silent after 15 minutes.
+        val ringLimit = MAX_RING_MS + if (startFull) 0L else (rampTotalMsOverride ?: 0L)
+        handler.postDelayed(autoStop, ringLimit)
         requestAudioFocus()
         startPlayback(model, startFull)
         acquireWakeLock()
@@ -122,6 +148,7 @@ class AlarmService : Service() {
         runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
+        pausedForFocus = false
         val resId = when (model.soundKey) {
             "soft_rain" -> R.raw.soft_rain
             "morning_bells" -> R.raw.morning_bells
@@ -225,6 +252,7 @@ class AlarmService : Service() {
             .setWillPauseWhenDucked(false)
             .setOnAudioFocusChangeListener { change ->
                 Log.d("AlarmService", "Audio focus changed: $change")
+                handler.post { handleAudioFocusChange(change) }
             }
             .build()
         audioFocusRequest = request
@@ -232,6 +260,38 @@ class AlarmService : Service() {
             .onFailure { Log.e("AlarmService", "Audio focus request failed", it) }
             .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
         Log.d("AlarmService", "Audio focus result=$result")
+    }
+
+    /**
+     * Calls and navigation prompts can transiently take audio focus. Pause
+     * instead of fighting them, then resume the alarm when focus returns. A
+     * permanent loss stops the alarm so the user is not left with two competing
+     * audio sources.
+     */
+    private fun handleAudioFocusChange(change: Int) {
+        val p = player ?: return
+        val target = alarm?.volume ?: 0.8f
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                runCatching { p.pause() }
+                pausedForFocus = true
+                stopSelf()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                runCatching { if (p.isPlaying) p.pause() }
+                pausedForFocus = true
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                runCatching { p.setVolume(target * 0.2f, target * 0.2f) }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (pausedForFocus) {
+                    runCatching { p.start() }
+                    pausedForFocus = false
+                }
+                runCatching { p.setVolume(target, target) }
+            }
+        }
     }
 
     private fun abandonAudioFocus() {

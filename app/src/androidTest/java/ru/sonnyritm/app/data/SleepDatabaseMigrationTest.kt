@@ -60,4 +60,37 @@ class SleepDatabaseMigrationTest {
         }
         migrated.close()
     }
+
+    @Test
+    fun migrate3To4AddsRestoreJournalWithoutTouchingNights() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase(databaseName)
+
+        val old = helper.createDatabase(databaseName, 3)
+        old.execSQL(
+            "INSERT INTO sleep_nights " +
+                "(nightDate, bedTime, wakeTime, lastActivity, inactivityMinutes, estimatedSleepMinutes, " +
+                "awakenings, confidence, source, note, deepSleepMinutes, remSleepMinutes, " +
+                "lightSleepMinutes, manuallyEdited) VALUES " +
+                "('2026-12-03', 1000, 2000, NULL, 300, 280, 1, 'MEDIUM', 'AUTO', 'kept', " +
+                "NULL, NULL, NULL, 0)"
+        )
+        old.close()
+
+        val migrated = helper.runMigrationsAndValidate(
+            databaseName,
+            4,
+            true,
+            SleepDatabase.MIGRATION_3_4,
+        )
+        migrated.query("SELECT COUNT(*) FROM sleep_nights WHERE note = 'kept'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1, cursor.getInt(0))
+        }
+        migrated.query("SELECT COUNT(*) FROM backup_restore_journal").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(0, cursor.getInt(0))
+        }
+        migrated.close()
+    }
 }

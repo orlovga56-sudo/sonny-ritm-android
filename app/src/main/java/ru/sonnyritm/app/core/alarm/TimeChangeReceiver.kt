@@ -11,16 +11,19 @@ import ru.sonnyritm.app.SleepRhythmApp
 
 class TimeChangeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_TIME_CHANGED && intent.action != Intent.ACTION_TIMEZONE_CHANGED) {
+        if (intent.action != Intent.ACTION_TIME_CHANGED &&
+            intent.action != Intent.ACTION_TIMEZONE_CHANGED &&
+            intent.action != Intent.ACTION_DATE_CHANGED
+        ) {
             return
         }
         val pending = goAsync()
         val app = context.applicationContext as SleepRhythmApp
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                app.container.alarmRepository.getAlarms()
-                    .filter { it.enabled }
-                    .forEach { app.container.alarmScheduler.schedule(it) }
+                app.container.alarmScheduler.rescheduleAll(
+                    app.container.alarmRepository.getAlarms()
+                )
             } catch (e: Exception) {
                 Log.e("TimeChangeReceiver", "Failed to reschedule alarms after time change", e)
             } finally {

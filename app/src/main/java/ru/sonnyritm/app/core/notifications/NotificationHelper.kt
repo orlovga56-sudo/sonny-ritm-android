@@ -57,9 +57,10 @@ object NotificationHelper {
         context: Context,
         alarm: Alarm,
         alarmVolumeMuted: Boolean = false,
+        fullScreen: Boolean = true,
     ): android.app.Notification {
         ensureChannels(context)
-        val fullScreen = Intent(context, AlarmActiveActivity::class.java).apply {
+        val fullScreenIntent = Intent(context, AlarmActiveActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("alarmId", alarm.id)
             putExtra("label", alarm.label)
@@ -69,14 +70,14 @@ object NotificationHelper {
             putExtra("hour", alarm.hour)
             putExtra("minute", alarm.minute)
             putExtra("wakeMinutes", alarm.windowMinutes)
-            putExtra("startFull", true)
+            putExtra("startFull", fullScreen)
             putExtra("snoozeMinutes", alarm.snoozeMinutes)
-            putExtra("fullScreen", true)
+            putExtra("fullScreen", fullScreen)
         }
         val fullScreenPi = PendingIntent.getActivity(
             context,
             alarm.id.toInt() + 9000,
-            fullScreen,
+            fullScreenIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val stop = Intent(context, AlarmActionReceiver::class.java).setAction(AlarmActionReceiver.ACTION_STOP)
@@ -96,14 +97,14 @@ object NotificationHelper {
             snooze,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(context, ALARM_CHANNEL)
+        val builder = NotificationCompat.Builder(context, ALARM_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(alarm.label.ifBlank { "Сонный Ритм" })
             .setContentText(
-                if (alarmVolumeMuted) {
-                    "Звук выключен в системе · включите громкость будильника"
-                } else {
-                    "Пора просыпаться · ${alarm.timeText}"
+                when {
+                    alarmVolumeMuted -> "Звук выключен в системе · включите громкость будильника"
+                    fullScreen -> "Пора просыпаться · ${alarm.timeText}"
+                    else -> "Тихое пробуждение уже началось · основной будильник в ${alarm.timeText}"
                 }
             )
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -111,11 +112,18 @@ object NotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setFullScreenIntent(fullScreenPi, true)
             .setContentIntent(fullScreenPi)
-            .addAction(0, "Отложить", snoozePi)
-            .addAction(0, "Выключить", stopPi)
-            .build()
+        // Snoozing the soft ramp would leave the main alarm scheduled as well
+        // and could ring twice. During Smart Wake only the sound can be
+        // stopped; the main alarm still fires at its own time.
+        if (fullScreen) {
+            builder.addAction(0, "Отложить", snoozePi)
+            builder.addAction(0, "Выключить", stopPi)
+            builder.setFullScreenIntent(fullScreenPi, true)
+        } else {
+            builder.addAction(0, "Остановить звук", stopPi)
+        }
+        return builder.build()
     }
 
     fun summaryNotification(context: Context, title: String, text: String) {

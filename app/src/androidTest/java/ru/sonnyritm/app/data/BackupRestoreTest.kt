@@ -7,8 +7,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -17,10 +20,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import ru.sonnyritm.app.data.backup.BackupManager
 import ru.sonnyritm.app.data.local.AlarmEntity
+import ru.sonnyritm.app.data.local.BackupRestoreJournalEntity
 import ru.sonnyritm.app.data.local.SleepDatabase
 import ru.sonnyritm.app.data.local.SleepIntervalEntity
 import ru.sonnyritm.app.data.local.SleepNightEntity
 import ru.sonnyritm.app.data.local.WellbeingEntity
+import ru.sonnyritm.app.domain.backup.BackupSettings
 import ru.sonnyritm.app.domain.model.UserSettings
 import ru.sonnyritm.app.domain.repository.SettingsRepository
 
@@ -59,8 +64,10 @@ class BackupRestoreTest {
         context = context,
         database = database,
         settingsRepository = settings,
-        appVersion = "1.3.2",
+        appVersion = "1.4.0",
     )
+
+    private val journalJson = Json { encodeDefaults = true }
 
     private fun seedNight(date: String = "2026-12-02") = runBlocking {
         db.sleepDao().saveNight(
@@ -134,6 +141,7 @@ class BackupRestoreTest {
         assertEquals(2, db.sleepDao().getNight("2026-12-02")!!.intervals.size)
         assertEquals(1, db.alarmDao().getAll().size)
         assertEquals("ok", db.wellbeingDao().get("2026-12-02")?.note)
+        assertNull("A completed restore must remove its journal", db.backupRestoreJournalDao().get())
     }
 
     @Test
@@ -219,6 +227,96 @@ class BackupRestoreTest {
         assertEquals(0, db.sleepDao().getAllNights().size)
         assertEquals(0, db.alarmDao().getAll().size)
         assertEquals(0, db.wellbeingDao().getAll().size)
+        assertEquals(before, settings.current)
+        assertNull(db.backupRestoreJournalDao().get())
+    }
+
+    @Test
+    fun interruptedRestoreRollsSettingsBackOnStartup() = runBlocking {
+        val previous = UserSettings(
+            displayName = "До восстановления",
+            sleepLatencyMinutes = 15,
+            manualSleepStartedAt = 555_000,
+        )
+        settings.flow.value = previous
+        val previousBackup = BackupSettings(displayName = "До восстановления", sleepLatencyMinutes = 15)
+        val targetBackup = BackupSettings(
+            onboardingComplete = true,
+            displayName = "После восстановления",
+            sleepLatencyMinutes = 30,
+        )
+        // Simulate a process kill after DataStore was written but before the
+        // Room transaction committed: the journal is still in phase STARTED.
+        db.backupRestoreJournalDao().put(
+            BackupRestoreJournalEntity(
+                phase = "STARTED",
+                previousSettings = journalJson.encodeToString(previousBackup),
+                targetSettings = journalJson.encodeToString(targetBackup),
+                startedAt = 1,
+            )
+        )
+        settings.flow.value = previous.copy(
+            onboardingComplete = true,
+            displayName = "После восстановления",
+            sleepLatencyMinutes = 30,
+        )
+
+        val result = manager().recoverInterruptedRestore()
+
+        assertTrue(result.recovered)
+        assertFalse(result.committed)
+        assertEquals("До восстановления", settings.current.displayName)
+        assertEquals(15, settings.current.sleepLatencyMinutes)
+        assertFalse(settings.current.onboardingComplete)
+        assertEquals("The transient manual marker must survive recovery", 555_000L, settings.current.manualSleepStartedAt)
+        assertNull(db.backupRestoreJournalDao().get())
+    }
+
+    @Test
+    fun committedRestoreFinishesSettingsWithoutTouchingData() = runBlocking {
+        seedNight()
+        val previous = UserSettings(displayName = "Старое имя", sleepLatencyMinutes = 20, manualSleepStartedAt = 777_000)
+        settings.flow.value = previous
+        val target = BackupSettings(
+            onboardingComplete = true,
+            displayName = "Новое имя",
+            sleepLatencyMinutes = 45,
+            teenMode = true,
+            useAutomaticTracking = false,
+            morningPlan = "План",
+        )
+        // Simulate a process kill after the Room transaction committed but
+        // before the journal row was deleted.
+        db.backupRestoreJournalDao().put(
+            BackupRestoreJournalEntity(
+                phase = "DATABASE_COMMITTED",
+                previousSettings = journalJson.encodeToString(
+                    BackupSettings(displayName = "Старое имя", sleepLatencyMinutes = 20)
+                ),
+                targetSettings = journalJson.encodeToString(target),
+                startedAt = 2,
+            )
+        )
+        val nightsBefore = db.sleepDao().getAllNights().size
+
+        val result = manager().recoverInterruptedRestore()
+
+        assertTrue(result.recovered)
+        assertTrue(result.committed)
+        assertEquals("Новое имя", settings.current.displayName)
+        assertEquals(45, settings.current.sleepLatencyMinutes)
+        assertTrue(settings.current.teenMode)
+        assertTrue(settings.current.onboardingComplete)
+        assertEquals("Recovery must not rewrite sleep rows", nightsBefore, db.sleepDao().getAllNights().size)
+        assertEquals(777_000L, settings.current.manualSleepStartedAt)
+        assertNull(db.backupRestoreJournalDao().get())
+    }
+
+    @Test
+    fun recoveryIsNoOpWhenNoJournalExists() = runBlocking {
+        val before = settings.current
+        val result = manager().recoverInterruptedRestore()
+        assertFalse(result.recovered)
         assertEquals(before, settings.current)
     }
 

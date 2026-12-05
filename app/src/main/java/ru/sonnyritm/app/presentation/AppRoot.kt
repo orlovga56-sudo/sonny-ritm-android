@@ -40,6 +40,7 @@ import ru.sonnyritm.app.presentation.history.HistoryScreen
 import ru.sonnyritm.app.presentation.home.HomeScreen
 import ru.sonnyritm.app.presentation.home.MorningScreen
 import ru.sonnyritm.app.presentation.home.RecommendationsScreen
+import ru.sonnyritm.app.presentation.settings.DiagnosticsScreen
 import ru.sonnyritm.app.presentation.settings.SettingsScreen
 import ru.sonnyritm.app.presentation.sleep.PermissionsScreen
 import ru.sonnyritm.app.presentation.sleep.SleepScreen
@@ -56,6 +57,7 @@ object Routes {
     const val MORNING = "morning"
     const val RECOMMENDATIONS = "recommendations"
     const val SETTINGS = "settings"
+    const val DIAGNOSTICS = "diagnostics"
 }
 
 private data class BottomItem(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
@@ -196,6 +198,17 @@ fun AppRoot(viewModel: MainViewModel, state: AppUiState) {
                     onPermissions = { nav.navigate(Routes.PERMISSIONS) },
                     onHistory = { nav.navigate(Routes.HISTORY) },
                     onRecommendations = { nav.navigate(Routes.RECOMMENDATIONS) },
+                    onDiagnostics = { nav.navigate(Routes.DIAGNOSTICS) },
+                )
+            }
+            composable(Routes.DIAGNOSTICS) {
+                DiagnosticsScreen(
+                    state = state,
+                    onBack = { nav.popBackStack() },
+                    onRefresh = {
+                        viewModel.refreshPermissions()
+                        viewModel.refreshHealth()
+                    },
                 )
             }
         }

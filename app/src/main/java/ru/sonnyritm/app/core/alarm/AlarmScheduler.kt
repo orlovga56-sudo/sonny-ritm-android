@@ -51,11 +51,31 @@ class AlarmScheduler(private val context: Context) {
             val alreadyRinging = AlarmService.currentAlarmId == alarm.id && wake != null && !wake.wakeAt.isAfter(now)
             if (wake != null && !alreadyRinging) {
                 val fireAt = if (wake.wakeAt.isAfter(now)) wake.wakeAt else now.plusSeconds(1)
-                manager.setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    fireAt.toEpochMilli(),
-                    wakePendingIntent(alarm, wake.rampMillis),
-                )
+                val wakeOperation = wakePendingIntent(alarm, wake.rampMillis)
+                var wakeExact = false
+                if (exact) {
+                    try {
+                        // Smart Wake is a soft ramp, not a second alarm: use an
+                        // exact broadcast when possible so the ramp starts on
+                        // time, but never attach a show intent (that would turn
+                        // the screen on half an hour early).
+                        manager.setExactAndAllowWhileIdle(
+                            AlarmManager.RTC_WAKEUP,
+                            fireAt.toEpochMilli(),
+                            wakeOperation,
+                        )
+                        wakeExact = true
+                    } catch (_: SecurityException) {
+                        wakeExact = false
+                    }
+                }
+                if (!wakeExact) {
+                    manager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        fireAt.toEpochMilli(),
+                        wakeOperation,
+                    )
+                }
             }
         }
         return ScheduleOutcome(
@@ -63,6 +83,21 @@ class AlarmScheduler(private val context: Context) {
             exact = scheduledExact,
             warning = if (!scheduledExact) "Нет разрешения на точные будильники. Время может сдвинуться." else null,
         )
+    }
+
+    /**
+     * Re-applies every stored alarm. Disabled alarms are cancelled, so a stale
+     * PendingIntent from a previous installation cannot ring after a reboot or
+     * a time-zone change.
+     */
+    fun rescheduleAll(alarms: List<Alarm>, now: Instant = Instant.now()) {
+        alarms.forEach { alarm ->
+            if (alarm.enabled) {
+                schedule(alarm, now)
+            } else {
+                cancel(alarm.id)
+            }
+        }
     }
 
     fun cancel(alarmId: Long) {

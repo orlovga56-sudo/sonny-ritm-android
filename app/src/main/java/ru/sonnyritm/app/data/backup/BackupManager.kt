@@ -6,6 +6,10 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import ru.sonnyritm.app.data.local.BackupRestoreJournalEntity
 import ru.sonnyritm.app.data.local.SleepDatabase
 import ru.sonnyritm.app.data.repository.toDomain
 import ru.sonnyritm.app.data.repository.toEntity
@@ -23,11 +27,19 @@ import ru.sonnyritm.app.domain.model.SleepConfidence
 import ru.sonnyritm.app.domain.model.SleepInterval
 import ru.sonnyritm.app.domain.model.SleepNight
 import ru.sonnyritm.app.domain.model.SleepSource
+import ru.sonnyritm.app.domain.model.UserSettings
 import ru.sonnyritm.app.domain.model.Wellbeing
 import ru.sonnyritm.app.domain.repository.SettingsRepository
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDate
+
+/** Outcome of startup recovery for a restore that was interrupted by a crash. */
+data class BackupRecoveryResult(
+    val recovered: Boolean,
+    val committed: Boolean,
+    val message: String? = null,
+)
 
 class BackupManager(
     private val context: Context,
@@ -35,6 +47,15 @@ class BackupManager(
     private val settingsRepository: SettingsRepository,
     private val appVersion: String,
 ) {
+    private companion object {
+        const val PHASE_STARTED = "STARTED"
+        const val PHASE_DATABASE_COMMITTED = "DATABASE_COMMITTED"
+
+        val settingsJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+    }
     suspend fun exportJson(): String {
         val settings = settingsRepository.settings.first()
         val nights = database.sleepDao().getAllNights().map { it.toDomain() }
@@ -76,6 +97,22 @@ class BackupManager(
         restore(decoded)
     }
 
+    /**
+     * Restores a decoded backup.
+     *
+     * Room and DataStore cannot share a transaction, therefore the operation is
+     * guarded by a durable journal:
+     * 1. write the previous and target settings plus phase STARTED;
+     * 2. apply settings in DataStore;
+     * 3. import Room data and write phase DATABASE_COMMITTED in the *same*
+     *    Room transaction;
+     * 4. delete the journal.
+     *
+     * A crash before step 4 is repaired by [recoverInterruptedRestore] on the
+     * next launch: STARTED rolls the settings back, DATABASE_COMMITTED finishes
+     * the restore. The journal itself is removed by the Room transaction when it
+     * rolls back, so no half-imported rows survive a failure.
+     */
     private suspend fun restore(file: BackupFile): BackupSummary {
         var nightsImported = 0
         var nightsSkipped = 0
@@ -84,24 +121,33 @@ class BackupManager(
         var wellbeingImported = 0
         var wellbeingSkipped = 0
 
-        // Settings live in DataStore, so they cannot join the Room transaction.
-        // Apply them first and roll them back if the database part fails: the
-        // user either gets the whole backup or no changes at all.
         val previousSettings = settingsRepository.settings.first()
+        val targetSettings = previousSettings.copy(
+            onboardingComplete = file.settings.onboardingComplete || previousSettings.onboardingComplete,
+            displayName = file.settings.displayName,
+            sleepLatencyMinutes = file.settings.sleepLatencyMinutes,
+            teenMode = file.settings.teenMode,
+            healthConnectEnabled = file.settings.healthConnectEnabled,
+            useAutomaticTracking = file.settings.useAutomaticTracking,
+            morningPlan = file.settings.morningPlan,
+            // manualSleepStartedAt is deliberately preserved: an old backup must
+            // not resume an in-progress manual sleep and produce an implausibly
+            // long record.
+            manualSleepStartedAt = previousSettings.manualSleepStartedAt,
+        )
+        val journal = database.backupRestoreJournalDao()
+        journal.put(
+            BackupRestoreJournalEntity(
+                phase = PHASE_STARTED,
+                previousSettings = settingsJson.encodeToString(previousSettings.toBackup()),
+                targetSettings = settingsJson.encodeToString(targetSettings.toBackup()),
+                startedAt = Instant.now().toEpochMilli(),
+            )
+        )
+
         try {
             settingsRepository.update { current ->
-                current.copy(
-                    onboardingComplete = file.settings.onboardingComplete || current.onboardingComplete,
-                    displayName = file.settings.displayName,
-                    sleepLatencyMinutes = file.settings.sleepLatencyMinutes,
-                    teenMode = file.settings.teenMode,
-                    healthConnectEnabled = file.settings.healthConnectEnabled,
-                    useAutomaticTracking = file.settings.useAutomaticTracking,
-                    morningPlan = file.settings.morningPlan,
-                    // manualSleepStartedAt is deliberately preserved: an old
-                    // backup must not resume an in-progress manual sleep and
-                    // produce an implausibly long record.
-                )
+                targetSettings.copy(manualSleepStartedAt = current.manualSleepStartedAt)
             }
 
             database.withTransaction {
@@ -146,11 +192,35 @@ class BackupManager(
                         wellbeingImported++
                     }
                 }
+
+                // Committed atomically with the imported rows. Startup can now
+                // safely finish the DataStore part even if the process dies
+                // before the journal row is deleted below.
+                journal.put(
+                    BackupRestoreJournalEntity(
+                        phase = PHASE_DATABASE_COMMITTED,
+                        previousSettings = settingsJson.encodeToString(previousSettings.toBackup()),
+                        targetSettings = settingsJson.encodeToString(targetSettings.toBackup()),
+                        startedAt = Instant.now().toEpochMilli(),
+                    )
+                )
             }
         } catch (error: Throwable) {
-            runCatching { settingsRepository.update { previousSettings } }
+            // withTransaction has rolled the database back. Restore the settings
+            // as well; only drop the journal when the rollback really succeeded,
+            // otherwise startup recovery will retry it.
+            val rolledBack = runCatching {
+                settingsRepository.update { current ->
+                    previousSettings.copy(manualSleepStartedAt = current.manualSleepStartedAt)
+                }
+            }.isSuccess
+            if (rolledBack) runCatching { journal.clear() }
             throw error
         }
+
+        // A failure here leaves a DATABASE_COMMITTED journal, which recovery
+        // handles idempotently by applying the same target settings again.
+        runCatching { journal.clear() }
 
         return BackupSummary(
             nightsImported = nightsImported,
@@ -161,6 +231,38 @@ class BackupManager(
             wellbeingSkipped = wellbeingSkipped,
             settingsRestored = true,
         )
+    }
+
+    /**
+     * Called on application start. See [restore] for the journal protocol.
+     * Never touches nights, alarms or wellbeing: those are already atomic in
+     * Room, so only the DataStore part needs repair.
+     */
+    suspend fun recoverInterruptedRestore(): BackupRecoveryResult = withContext(Dispatchers.IO) {
+        val journal = database.backupRestoreJournalDao()
+        val entry = journal.get() ?: return@withContext BackupRecoveryResult(false, false)
+        val committed = entry.phase == PHASE_DATABASE_COMMITTED
+        val encoded = if (committed) entry.targetSettings else entry.previousSettings
+        return@withContext try {
+            val restored = settingsJson.decodeFromString<BackupSettings>(encoded).toDomain()
+            settingsRepository.update { current ->
+                restored.copy(manualSleepStartedAt = current.manualSleepStartedAt)
+            }
+            journal.clear()
+            BackupRecoveryResult(
+                recovered = true,
+                committed = committed,
+                message = if (committed) {
+                    "Прерванное восстановление завершено."
+                } else {
+                    "Прерванное восстановление отменено, настройки возвращены к предыдущим."
+                },
+            )
+        } catch (error: Throwable) {
+            // Keep the journal: the next launch will try again rather than
+            // silently leaving a half-restored configuration.
+            BackupRecoveryResult(false, committed, error.message)
+        }
     }
 
     private fun readLimited(uri: Uri): String {
@@ -252,7 +354,17 @@ private fun Wellbeing.toBackup() = BackupWellbeing(date.toString(), score, note)
 
 private fun BackupWellbeing.toDomain() = Wellbeing(LocalDate.parse(date), score, note)
 
-private fun ru.sonnyritm.app.domain.model.UserSettings.toBackup() = BackupSettings(
+private fun UserSettings.toBackup() = BackupSettings(
+    onboardingComplete = onboardingComplete,
+    displayName = displayName,
+    sleepLatencyMinutes = sleepLatencyMinutes,
+    teenMode = teenMode,
+    healthConnectEnabled = healthConnectEnabled,
+    useAutomaticTracking = useAutomaticTracking,
+    morningPlan = morningPlan,
+)
+
+private fun BackupSettings.toDomain() = UserSettings(
     onboardingComplete = onboardingComplete,
     displayName = displayName,
     sleepLatencyMinutes = sleepLatencyMinutes,

@@ -12,8 +12,11 @@ import ru.sonnyritm.app.SleepRhythmApp
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
+            // LOCKED_BOOT_COMPLETED is intentionally not handled: the app is
+            // not direct-boot aware and its credential-protected Room database
+            // is unreadable before the first unlock. BOOT_COMPLETED arrives
+            // after unlock and reschedules everything.
             Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             -> Unit
             else -> return
@@ -22,9 +25,9 @@ class BootReceiver : BroadcastReceiver() {
         val app = context.applicationContext as SleepRhythmApp
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                app.container.alarmRepository.getAlarms()
-                    .filter { it.enabled }
-                    .forEach { app.container.alarmScheduler.schedule(it) }
+                app.container.alarmScheduler.rescheduleAll(
+                    app.container.alarmRepository.getAlarms()
+                )
             } catch (e: Exception) {
                 Log.e("BootReceiver", "Failed to restore alarms after boot", e)
             } finally {

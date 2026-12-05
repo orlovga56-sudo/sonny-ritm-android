@@ -13,6 +13,7 @@ import ru.sonnyritm.app.core.notifications.NotificationHelper
 import ru.sonnyritm.app.core.tracking.SleepAggregationWorker
 import ru.sonnyritm.app.core.tracking.UsageStatsSleepTracker
 import ru.sonnyritm.app.data.backup.BackupManager
+import ru.sonnyritm.app.data.backup.BackupRecoveryResult
 import ru.sonnyritm.app.data.healthconnect.HealthConnectManager
 import ru.sonnyritm.app.data.local.SleepDatabase
 import ru.sonnyritm.app.data.preferences.SettingsRepositoryImpl
@@ -182,10 +183,12 @@ class AppContainer(context: Context) {
     }
 
     suspend fun rescheduleAlarms() {
-        alarmRepository.getAlarms().filter { it.enabled }.forEach {
-            alarmScheduler.schedule(it)
-        }
+        alarmScheduler.rescheduleAll(alarmRepository.getAlarms())
     }
+
+    /** Repairs a backup restore that was interrupted by a crash. */
+    suspend fun recoverInterruptedRestore(): BackupRecoveryResult =
+        backupManager.recoverInterruptedRestore()
 }
 
 class SleepRhythmApp : Application() {
@@ -199,12 +202,14 @@ class SleepRhythmApp : Application() {
         NotificationHelper.ensureChannels(this)
         SleepAggregationWorker.schedule(this)
         scope.launch {
+            // Repair an interrupted backup restore before reading settings or
+            // saving a detected night, otherwise half-restored settings could be
+            // combined with newly written sleep data.
+            container.recoverInterruptedRestore()
             container.currentSettings().let { settings ->
                 if (settings.useAutomaticTracking) container.detectAndSave()
             }
-            container.alarmRepository.getAlarms().filter { it.enabled }.forEach {
-                container.alarmScheduler.schedule(it)
-            }
+            container.rescheduleAlarms()
         }
     }
 }

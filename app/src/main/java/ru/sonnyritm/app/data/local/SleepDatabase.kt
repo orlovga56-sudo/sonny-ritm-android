@@ -11,14 +11,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SleepIntervalEntity::class,
         AlarmEntity::class,
         WellbeingEntity::class,
+        BackupRestoreJournalEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class SleepDatabase : RoomDatabase() {
     abstract fun sleepDao(): SleepDao
     abstract fun alarmDao(): AlarmDao
     abstract fun wellbeingDao(): WellbeingDao
+    abstract fun backupRestoreJournalDao(): BackupRestoreJournalDao
 
     companion object {
         /**
@@ -73,6 +75,26 @@ abstract class SleepDatabase : RoomDatabase() {
             }
         }
 
-        val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+        /**
+         * A single-row journal is enough: only one restore can be in progress.
+         * It stores the previous and target DataStore settings as versioned JSON,
+         * so startup recovery can either roll the settings back or finish the
+         * restore without touching sleep data.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `backup_restore_journal` (" +
+                        "`id` INTEGER NOT NULL, " +
+                        "`phase` TEXT NOT NULL, " +
+                        "`previousSettings` TEXT NOT NULL, " +
+                        "`targetSettings` TEXT NOT NULL, " +
+                        "`startedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))"
+                )
+            }
+        }
+
+        val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
     }
 }

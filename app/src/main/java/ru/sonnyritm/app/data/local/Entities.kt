@@ -172,6 +172,33 @@ interface AlarmDao {
     suspend fun markTriggered(id: Long, at: Long)
 }
 
+/**
+ * Durable journal for a backup restore that spans Room and DataStore. The row is
+ * written before any user data changes and removed only after the whole restore
+ * has been committed, so an app kill at any point can be recovered on startup
+ * instead of leaving settings and sleep records from different states.
+ */
+@Entity(tableName = "backup_restore_journal")
+data class BackupRestoreJournalEntity(
+    @PrimaryKey val id: Int = 1,
+    val phase: String,
+    val previousSettings: String,
+    val targetSettings: String,
+    val startedAt: Long,
+)
+
+@Dao
+interface BackupRestoreJournalDao {
+    @Query("SELECT * FROM backup_restore_journal WHERE id = 1")
+    suspend fun get(): BackupRestoreJournalEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(entry: BackupRestoreJournalEntity)
+
+    @Query("DELETE FROM backup_restore_journal")
+    suspend fun clear()
+}
+
 @Dao
 interface WellbeingDao {
     @Query("SELECT * FROM wellbeing ORDER BY date DESC")

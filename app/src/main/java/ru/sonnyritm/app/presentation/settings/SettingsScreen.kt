@@ -80,6 +80,7 @@ fun SettingsScreen(
     onPermissions: () -> Unit,
     onHistory: () -> Unit,
     onRecommendations: () -> Unit,
+    onDiagnostics: () -> Unit,
 ) {
     val context = LocalContext.current
     var name by remember(state.settings.displayName) { mutableStateOf(state.settings.displayName) }
@@ -303,6 +304,13 @@ fun SettingsScreen(
                             "Основаны на ваших данных",
                             Icons.Rounded.AutoAwesome,
                             onClick = onRecommendations,
+                            trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = TextSecondary) },
+                        )
+                        SettingRow(
+                            "Диагностика",
+                            "Версии, разрешения и состояние будильников",
+                            Icons.Rounded.Info,
+                            onClick = onDiagnostics,
                             trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = TextSecondary) },
                         )
                     }
