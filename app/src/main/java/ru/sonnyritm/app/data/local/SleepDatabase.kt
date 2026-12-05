@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WellbeingEntity::class,
         BackupRestoreJournalEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class SleepDatabase : RoomDatabase() {
@@ -95,6 +95,17 @@ abstract class SleepDatabase : RoomDatabase() {
             }
         }
 
-        val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        /**
+         * Adds the schedule generation counter used to drop stale alarm events.
+         * The column is additive with a default, so existing alarm rows keep their
+         * state and start with generation 0 until the next reschedule.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `alarms` ADD COLUMN `scheduleRevision` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
     }
 }

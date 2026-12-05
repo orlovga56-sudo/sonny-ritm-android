@@ -23,6 +23,8 @@ class AlarmService : Service() {
         const val ACTION_STOP = "ru.sonnyritm.app.ALARM_SERVICE_STOP"
         /** A ringing alarm stops on its own instead of draining the battery all day. */
         const val MAX_RING_MS = 15 * 60 * 1000L
+        /** Relative attenuation used while the user is on a call / another app owns focus. */
+        const val DUCK_FACTOR = 0.2f
         @Volatile var isRunning: Boolean = false
             private set
         @Volatile var currentAlarmId: Long = -1L
@@ -36,10 +38,13 @@ class AlarmService : Service() {
     private var rampStart = 0L
     private var rampStartVolume = 0.05f
     private var rampTicks = 0
-    private val defaultRampMs = 30_000L
+    private val defaultRampMs = AlarmVolume.DEFAULT_RAMP_MS
     private var rampTotalMsOverride: Long? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var pausedForFocus = false
+    private var rampRunning = false
+    private var rampElapsedMs = 0L
+    private var duckFactor = 1f
 
     private val autoStop = Runnable {
         Log.w("AlarmService", "Alarm reached the ${MAX_RING_MS / 60_000} min limit and was stopped")
@@ -49,24 +54,43 @@ class AlarmService : Service() {
     private val ramp = object : Runnable {
         override fun run() {
             val a = alarm ?: return
-            if (!a.gradual) return
+            if (!a.gradual) {
+                rampRunning = false
+                return
+            }
             val totalMs = rampTotalMsOverride
                 ?: if (a.windowMinutes > 0) a.windowMinutes * 60_000L else defaultRampMs
-            val elapsed = SystemClock.elapsedRealtime() - rampStart
-            val progress = (elapsed / totalMs.toFloat()).coerceIn(0f, 1f)
-            val v = (rampStartVolume + (a.volume - rampStartVolume) * progress).coerceAtLeast(rampStartVolume)
+            val elapsed = rampElapsedMs
+            val v = AlarmVolume.volumeAt(rampStartVolume, a.volume, totalMs, elapsed, duckFactor)
             player?.setVolume(v, v)
             rampTicks++
             if (rampTicks % 10 == 0) {
                 Log.d("AlarmService", "ramp volume=${"%.2f".format(v)} elapsed=${elapsed}ms total=${totalMs}ms")
             }
-            if (v >= a.volume) {
-                player?.setVolume(a.volume, a.volume)
+            if (AlarmVolume.isFinished(totalMs, elapsed)) {
+                rampRunning = false
+                val finalV = AlarmVolume.volumeAt(rampStartVolume, a.volume, totalMs, totalMs, duckFactor)
+                player?.setVolume(finalV, finalV)
                 handler.removeCallbacks(this)
             } else {
                 handler.postDelayed(this, 1000)
             }
         }
+    }
+
+    /** Freezes ramp progress while the player is paused; resumes from the same point. */
+    private fun pauseRamp() {
+        handler.removeCallbacks(ramp)
+        if (rampRunning) {
+            rampElapsedMs = SystemClock.elapsedRealtime() - rampStart
+        }
+        runCatching { if (player?.isPlaying == true) player?.pause() }
+    }
+
+    private fun resumeRamp() {
+        rampStart = SystemClock.elapsedRealtime() - rampElapsedMs
+        rampRunning = true
+        handler.postDelayed(ramp, 0)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -149,6 +173,10 @@ class AlarmService : Service() {
         runCatching { player?.release() }
         player = null
         pausedForFocus = false
+        rampRunning = false
+        rampElapsedMs = 0L
+        duckFactor = 1f
+        rampTicks = 0
         val resId = when (model.soundKey) {
             "soft_rain" -> R.raw.soft_rain
             "morning_bells" -> R.raw.morning_bells
@@ -158,24 +186,31 @@ class AlarmService : Service() {
         Log.d("AlarmService", "startPlayback soundKey=${model.soundKey} resId=$resId created=${created != null} startFull=$startFull wakeMinutes=${model.windowMinutes}")
         if (created != null) {
             created.isLooping = true
-            val wake = !startFull && model.gradual && model.windowMinutes > 0
-            val startVolume = when {
-                startFull -> model.volume
-                wake -> 0.05f
-                else -> if (model.gradual) 0.05f else model.volume
+            val totalMs = rampTotalMsOverride
+                ?: if (model.windowMinutes > 0) model.windowMinutes * 60_000L else defaultRampMs
+            if (startFull) {
+                // Main phase: use the user-selected volume, no ramp in progress.
+                rampRunning = false
+                created.setVolume(model.volume, model.volume)
+            } else if (model.gradual) {
+                // Smart Wake: quiet ramp from the soft start to the target volume.
+                rampRunning = true
+                rampStart = SystemClock.elapsedRealtime()
+                rampStartVolume = if (model.volume > 0.05f) 0.05f else model.volume
+                rampElapsedMs = 0L
+                val rampStartVol = AlarmVolume.volumeAt(rampStartVolume, model.volume, totalMs, 0L, duckFactor)
+                created.setVolume(rampStartVol, rampStartVol)
+            } else {
+                // Gradual flag was lost but the user wants a full alarm.
+                rampRunning = false
+                created.setVolume(model.volume, model.volume)
             }
-            created.setVolume(startVolume, startVolume)
             try {
                 created.start()
                 player = created
-                Log.d("AlarmService", "MediaPlayer started: isPlaying=${created.isPlaying} startFull=$startFull wake=$wake startVolume=$startVolume")
-                rampTicks = 0
-                if (startFull) {
-                    created.setVolume(model.volume, model.volume)
-                } else if (model.gradual) {
-                    rampStart = SystemClock.elapsedRealtime()
-                    rampStartVolume = startVolume
-                    handler.post(ramp)
+                Log.d("AlarmService", "MediaPlayer started: isPlaying=${created.isPlaying} startFull=$startFull wake=$startFull wakeMinutes=${model.windowMinutes} rampRunning=$rampRunning")
+                if (!startFull && model.gradual) {
+                    handler.postDelayed(ramp, 0)
                 }
             } catch (e: Exception) {
                 Log.e("AlarmService", "MediaPlayer.start failed for soundKey=${model.soundKey}", e)
@@ -263,35 +298,71 @@ class AlarmService : Service() {
     }
 
     /**
-     * Calls and navigation prompts can transiently take audio focus. Pause
-     * instead of fighting them, then resume the alarm when focus returns. A
-     * permanent loss stops the alarm so the user is not left with two competing
-     * audio sources.
+     * Audio focus handling with a single source of truth for the ramp:
+     * - a transient loss pauses the player and freezes ramp progress;
+     * - ducking multiplies the in-progress ramp value by [duckFactor];
+     * - a gain restores ducking and resumes (or simply re-applies the volume),
+     *   so the ramp continues from the preserved progress without a jump.
      */
     private fun handleAudioFocusChange(change: Int) {
-        val p = player ?: return
-        val target = alarm?.volume ?: 0.8f
+        val alarmNow = alarm
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
-                runCatching { p.pause() }
+                pauseRamp()
                 pausedForFocus = true
                 stopSelf()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                runCatching { if (p.isPlaying) p.pause() }
+                pauseRamp()
                 pausedForFocus = true
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                runCatching { p.setVolume(target * 0.2f, target * 0.2f) }
+                duckFactor = DUCK_FACTOR
+                applyCurrentVolume()
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (pausedForFocus) {
-                    runCatching { p.start() }
-                    pausedForFocus = false
+                    resumeFromFocusLoss()
                 }
-                runCatching { p.setVolume(target, target) }
+                duckFactor = 1f
+                applyCurrentVolume()
             }
         }
+        if (alarmNow == null) {
+            Log.w("AlarmService", "Audio focus change while no alarm is running: $change")
+        }
+    }
+
+    private fun applyCurrentVolume() {
+        val alarmNow = alarm ?: return
+        val audio = player ?: return
+        val totalMs = rampTotalMsOverride
+            ?: if (alarmNow.windowMinutes > 0) alarmNow.windowMinutes * 60_000L else defaultRampMs
+        val volume = if (rampRunning) {
+            AlarmVolume.volumeAt(rampStartVolume, alarmNow.volume, totalMs, rampElapsedMs, duckFactor)
+        } else {
+            AlarmVolume.fullVolume(duckFactor, alarmNow.volume)
+        }
+        runCatching { audio.setVolume(volume, volume) }
+    }
+
+    /** Continues a paused ramp from its frozen progress, or applies a full volume. */
+    private fun resumeFromFocusLoss() {
+        val alarmNow = alarm ?: return
+        val audio = player ?: return
+        pausedForFocus = false
+        val totalMs = rampTotalMsOverride
+            ?: if (alarmNow.windowMinutes > 0) alarmNow.windowMinutes * 60_000L else defaultRampMs
+        if (rampRunning) {
+            rampStart = SystemClock.elapsedRealtime() - rampElapsedMs
+            handler.postDelayed(ramp, 0)
+        }
+        val volume = if (rampRunning) {
+            AlarmVolume.volumeAt(rampStartVolume, alarmNow.volume, totalMs, rampElapsedMs, duckFactor)
+        } else {
+            AlarmVolume.fullVolume(duckFactor, alarmNow.volume)
+        }
+        runCatching { audio.setVolume(volume, volume) }
     }
 
     private fun abandonAudioFocus() {

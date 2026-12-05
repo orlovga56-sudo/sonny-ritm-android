@@ -2,9 +2,12 @@ package ru.sonnyritm.app.presentation.settings
 
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ru.sonnyritm.app.BuildConfig
+import ru.sonnyritm.app.core.alarm.AlarmReceiver
 import ru.sonnyritm.app.core.alarm.AlarmService
 import ru.sonnyritm.app.core.design.AppBackground
 import ru.sonnyritm.app.core.design.GlassCard
@@ -54,7 +58,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private data class DiagnosticItem(
+internal data class DiagnosticItem(
     val title: String,
     val value: String,
     val ok: Boolean? = null,
@@ -189,9 +193,31 @@ private fun buildDiagnostics(context: Context, state: AppUiState): List<Diagnost
     val formatter = DateTimeFormatter.ofPattern("dd.MM, HH:mm")
     val zone = ZoneId.systemDefault()
     val enabledAlarms = state.alarms.count { it.enabled }
+    val smartWakeScheduled = state.alarms.any { it.enabled && it.gradual && it.windowMinutes > 0 }
+    val pendingAlarmExists = state.alarms.any { alarm ->
+        val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_FIRE).apply {
+            putExtra("alarmId", alarm.id)
+            putExtra("scheduleRevision", alarm.scheduleRevision)
+        }
+        PendingIntent.getBroadcast(
+            context,
+            alarm.id.toInt(),
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        ) != null
+    }
 
     return listOf(
         DiagnosticItem("Версия приложения", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"),
+        DiagnosticItem(
+            "Полноэкранные уведомления",
+            if (permissions.fullScreenIntent) {
+                "Разрешены"
+            } else {
+                "Не разрешены — экран может открываться только после разблокировки"
+            },
+            permissions.fullScreenIntent,
+        ),
         DiagnosticItem("Android", "API ${Build.VERSION.SDK_INT} · ${Build.VERSION.RELEASE}"),
         DiagnosticItem("Устройство", "${Build.MANUFACTURER} ${Build.MODEL}"),
         DiagnosticItem("Часовой пояс", zone.id),
@@ -227,7 +253,7 @@ private fun buildDiagnostics(context: Context, state: AppUiState): List<Diagnost
             next != null,
         ),
         DiagnosticItem(
-            "Health Connect",
+            "Health Connect доступность",
             when (state.healthAvailability) {
                 HealthAvailability.AVAILABLE -> "Доступен"
                 HealthAvailability.UPDATE_REQUIRED -> "Требуется обновление"
@@ -235,6 +261,25 @@ private fun buildDiagnostics(context: Context, state: AppUiState): List<Diagnost
                 HealthAvailability.ERROR -> "Ошибка проверки"
             },
             state.healthAvailability == HealthAvailability.AVAILABLE,
+        ),
+        DiagnosticItem(
+            "Health Connect разрешение на сон",
+            when {
+                state.healthAvailability != HealthAvailability.AVAILABLE -> "Недоступно: ${state.healthAvailability}"
+                state.healthSleepPermissionGranted -> "Разрешено"
+                else -> "Не выдано — импорт отключён"
+            },
+            state.healthAvailability == HealthAvailability.AVAILABLE && state.healthSleepPermissionGranted,
+        ),
+        DiagnosticItem(
+            "Smart Wake запланирован",
+            if (smartWakeScheduled) "Окно пробуждения настроено" else "Не настроен",
+            smartWakeScheduled,
+        ),
+        DiagnosticItem(
+            "PendingIntent будильника",
+            if (pendingAlarmExists) "Существует для включённого будильника" else "Не найден — пересоберите расписание",
+            pendingAlarmExists,
         ),
         DiagnosticItem(
             "Автоматическое отслеживание",
@@ -249,7 +294,7 @@ private fun buildDiagnostics(context: Context, state: AppUiState): List<Diagnost
     )
 }
 
-private fun formatReport(items: List<DiagnosticItem>): String = buildString {
+internal fun formatReport(items: List<DiagnosticItem>): String = buildString {
     appendLine("Сонный Ритм — диагностический отчёт")
     items.forEach { item ->
         append(item.title)

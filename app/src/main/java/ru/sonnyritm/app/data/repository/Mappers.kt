@@ -72,6 +72,7 @@ fun AlarmEntity.toDomain(): Alarm = Alarm(
     repeatWeekly = repeatWeekly,
     snoozeMinutes = snoozeMinutes,
     lastTriggered = lastTriggered?.let(Instant::ofEpochMilli),
+    scheduleRevision = scheduleRevision.toLong(),
 )
 
 fun Alarm.toEntity(): AlarmEntity = AlarmEntity(
@@ -88,6 +89,7 @@ fun Alarm.toEntity(): AlarmEntity = AlarmEntity(
     repeatWeekly = repeatWeekly,
     snoozeMinutes = snoozeMinutes,
     lastTriggered = lastTriggered?.toEpochMilli(),
+    scheduleRevision = scheduleRevision.toInt(),
 )
 
 fun WellbeingEntity.toDomain(): Wellbeing = Wellbeing(LocalDate.parse(date), score, note)

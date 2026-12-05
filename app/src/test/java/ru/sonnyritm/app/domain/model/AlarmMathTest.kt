@@ -119,4 +119,21 @@ class AlarmMathTest {
         val next = AlarmMath.nextTrigger(alarm, monday, ZoneOffset.UTC)
         assertEquals(LocalDateTime.of(2026, 12, 6, 7, 0).toInstant(ZoneOffset.UTC), next)
     }
+
+    @Test
+    fun `event with current schedule revision is fresh`() {
+        val alarm = Alarm(hour = 7, minute = 30, scheduleRevision = 4)
+        assertEquals(false, AlarmMath.isEventStale(4, alarm))
+    }
+
+    @Test
+    fun `event with stale schedule revision is ignored after the alarm was edited`() {
+        // Revision was bumped when the user changed the alarm after this event
+        // was already created and scheduled.
+        val edited = Alarm(hour = 7, minute = 45, scheduleRevision = 5)
+        val staleEvent = Alarm(hour = 7, minute = 30, scheduleRevision = 4)
+        assertEquals(true, AlarmMath.isEventStale(4, edited))
+        assertEquals(false, AlarmMath.isEventStale(5, edited))
+        assertEquals(true, AlarmMath.isEventStale(3, staleEvent))
+    }
 }

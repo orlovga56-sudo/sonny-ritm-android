@@ -142,6 +142,7 @@ class AlarmScheduler(private val context: Context) {
         val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_WAKE)
         intent.putExtra("alarmId", alarm.id)
         intent.putExtra("rampMs", rampMillis)
+        intent.putExtra("scheduleRevision", alarm.scheduleRevision)
         return PendingIntent.getBroadcast(
             context,
             alarm.id.toInt(),
@@ -155,6 +156,7 @@ class AlarmScheduler(private val context: Context) {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = AlarmReceiver.ACTION_SNOOZE_FIRE
             putExtra("alarmId", alarm.id)
+            putExtra("scheduleRevision", alarm.scheduleRevision)
             putExtra("label", alarm.label)
             putExtra("soundKey", alarm.soundKey)
             putExtra("volume", alarm.volume)
@@ -187,6 +189,7 @@ class AlarmScheduler(private val context: Context) {
             action = AlarmReceiver.ACTION_FIRE
             putExtra("alarmId", alarm.id)
             putExtra("triggerAt", trigger.toEpochMilli())
+            putExtra("scheduleRevision", alarm.scheduleRevision)
         }
         return PendingIntent.getBroadcast(
             context,

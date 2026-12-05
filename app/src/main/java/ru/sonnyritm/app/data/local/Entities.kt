@@ -76,6 +76,7 @@ data class AlarmEntity(
     val repeatWeekly: Boolean,
     val snoozeMinutes: Int,
     val lastTriggered: Long?,
+    val scheduleRevision: Int = 0,
 )
 
 @Entity(tableName = "wellbeing")

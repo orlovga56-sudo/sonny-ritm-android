@@ -38,6 +38,7 @@ data class AppUiState(
     val wellbeing: List<Wellbeing> = emptyList(),
     val permissions: PermissionState = PermissionState(false, false, false),
     val healthAvailability: HealthAvailability = HealthAvailability.NOT_INSTALLED,
+    val healthSleepPermissionGranted: Boolean = false,
     val statsWeek: SleepStats = SleepStats(),
     val statsMonth: SleepStats = SleepStats(),
     val recommendations: List<Recommendation> = emptyList(),
@@ -115,7 +116,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshHealth() {
         viewModelScope.launch {
-            _ui.update { it.copy(healthAvailability = container.healthConnect.availability()) }
+            _ui.update {
+                it.copy(
+                    healthAvailability = container.healthConnect.availability(),
+                    healthSleepPermissionGranted = container.healthConnect.sleepPermissionGranted(),
+                )
+            }
         }
     }
 

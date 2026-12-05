@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -113,7 +115,13 @@ class BackupManager(
      * the restore. The journal itself is removed by the Room transaction when it
      * rolls back, so no half-imported rows survive a failure.
      */
-    private suspend fun restore(file: BackupFile): BackupSummary {
+    private val restoreMutex = Mutex()
+
+    private suspend fun restore(file: BackupFile): BackupSummary = restoreMutex.withLock {
+        restoreInternal(file)
+    }
+
+    private suspend fun restoreInternal(file: BackupFile): BackupSummary {
         var nightsImported = 0
         var nightsSkipped = 0
         var alarmsImported = 0
@@ -136,6 +144,21 @@ class BackupManager(
             manualSleepStartedAt = previousSettings.manualSleepStartedAt,
         )
         val journal = database.backupRestoreJournalDao()
+        // Never overwrite an unfinished journal: startup recovery has to be
+        // able to finish or roll back the previous operation before a new one
+        // starts, otherwise a crash-recovered state could be replaced blindly.
+        val unfinished = journal.get()
+        if (unfinished != null && unfinished.phase == PHASE_STARTED) {
+            return BackupSummary(
+                nightsImported = 0,
+                nightsSkipped = 0,
+                alarmsImported = 0,
+                alarmsSkipped = 0,
+                wellbeingImported = 0,
+                wellbeingSkipped = 0,
+                settingsRestored = false,
+            )
+        }
         journal.put(
             BackupRestoreJournalEntity(
                 phase = PHASE_STARTED,

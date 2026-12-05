@@ -2,6 +2,7 @@ package ru.sonnyritm.app
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import androidx.room.Room
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -204,10 +205,18 @@ class SleepRhythmApp : Application() {
         scope.launch {
             // Repair an interrupted backup restore before reading settings or
             // saving a detected night, otherwise half-restored settings could be
-            // combined with newly written sleep data.
-            container.recoverInterruptedRestore()
+            // combined with newly written sleep data. The result decides whether
+            // the auto-detection may run at all: a failed repair must not silently
+            // continue with an unknown state.
+            val recovery = container.recoverInterruptedRestore()
+            if (!recovery.recovered) {
+                Log.e(
+                    "SleepRhythmApp",
+                    "Interrupted restore recovery did not complete: phaseCommitted=${recovery.committed} message=${recovery.message}",
+                )
+            }
             container.currentSettings().let { settings ->
-                if (settings.useAutomaticTracking) container.detectAndSave()
+                if (settings.useAutomaticTracking && recovery.recovered) container.detectAndSave()
             }
             container.rescheduleAlarms()
         }

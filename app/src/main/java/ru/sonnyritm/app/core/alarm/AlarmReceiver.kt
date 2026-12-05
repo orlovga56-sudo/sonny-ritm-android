@@ -53,6 +53,10 @@ class AlarmReceiver : BroadcastReceiver() {
             Log.w(TAG, "Wake ignored: alarm $id no longer exists")
             return
         }
+        if (AlarmMath.isEventStale(intent.getLongExtra("scheduleRevision", alarm.scheduleRevision), alarm)) {
+            Log.w(TAG, "Wake ignored: stale schedule revision ${intent.getLongExtra("scheduleRevision", alarm.scheduleRevision)} for alarm $id")
+            return
+        }
         if (!AlarmMath.isWakeDue(alarm, now)) {
             Log.w(TAG, "Wake ignored: alarm $id is disabled, changed or outside its wake window")
             return
@@ -69,6 +73,10 @@ class AlarmReceiver : BroadcastReceiver() {
         // A snooze is allowed even for a one-shot alarm that was disabled after
         // its first fire, but never for an alarm that has been deleted.
         val alarm = app.container.alarmRepository.getAlarm(id) ?: return
+        if (AlarmMath.isEventStale(intent.getLongExtra("scheduleRevision", alarm.scheduleRevision), alarm)) {
+            Log.w(TAG, "Snooze ignored: stale schedule revision for alarm $id")
+            return
+        }
         startAlarmService(context, alarm, startFull = true, rampMs = null)
     }
 
@@ -77,6 +85,13 @@ class AlarmReceiver : BroadcastReceiver() {
         if (id <= 0) return
         val alarm = app.container.alarmRepository.getAlarm(id) ?: return
         if (!alarm.enabled) return
+        // Ignore broadcasts that were created for a schedule generation which
+        // has already been replaced by a newer one (alarm edited or deleted since
+        // the PendingIntent was created).
+        if (AlarmMath.isEventStale(intent.getLongExtra("scheduleRevision", alarm.scheduleRevision), alarm)) {
+            Log.w(TAG, "Main alarm event ignored as stale for alarm $id, revision=${intent.getLongExtra("scheduleRevision", alarm.scheduleRevision)}")
+            return
+        }
         app.container.alarmRepository.markTriggered(id, Instant.now())
         startAlarmService(context, alarm, startFull = true, rampMs = null)
         if (alarm.repeatWeekly) {

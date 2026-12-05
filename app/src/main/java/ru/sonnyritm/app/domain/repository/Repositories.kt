@@ -43,6 +43,8 @@ interface SettingsRepository {
 
 interface HealthConnectRepository {
     suspend fun availability(): ru.sonnyritm.app.domain.model.HealthAvailability
+    /** True only when Health Connect is available AND the sleep read permission is granted. */
+    suspend fun sleepPermissionGranted(): Boolean
     suspend fun importLastNight(
         now: Instant = Instant.now(),
         zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),

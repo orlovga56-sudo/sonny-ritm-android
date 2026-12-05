@@ -28,6 +28,17 @@ class HealthConnectManager(private val context: Context) : HealthConnectReposito
         HealthAvailability.ERROR
     }
 
+    override suspend fun sleepPermissionGranted(): Boolean {
+        return try {
+            if (availability() != HealthAvailability.AVAILABLE) return false
+            HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions().contains(
+                HealthPermission.getReadPermission(SleepSessionRecord::class),
+            )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     override suspend fun importLastNight(now: Instant, zone: ZoneId): HealthImportOutcome {
         val availability = availability()
         if (availability != HealthAvailability.AVAILABLE) {

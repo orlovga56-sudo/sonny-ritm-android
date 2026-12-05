@@ -60,3 +60,12 @@ app/src/main/java/ru/sonnyritm/app
 - Reboot/time-change/date-change: `BootReceiver` / `TimeChangeReceiver`.
 - Выдача разрешения на точные будильники: `ExactAlarmPermissionReceiver`
   пересобирает расписание.
+
+### Поколения расписания (schedule revision)
+
+- Каждая правка будильника увеличивает `scheduleRevision` в Room.
+- PendingIntent всех событий (главный сигнал, Smart Wake, snooze) несут
+  revision, актуальную на момент планирования.
+- Получившееся событие сверяется с текущей revision: устаревшее событие
+  отбрасывается, новое планируется заново. Это защищает от срабатывания
+  будильника по старому времени после изменения расписания.

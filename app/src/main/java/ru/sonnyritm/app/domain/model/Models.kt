@@ -76,6 +76,8 @@ data class Alarm(
     val repeatWeekly: Boolean = true,
     val snoozeMinutes: Int = 10,
     val lastTriggered: Instant? = null,
+    /** Internal generation of the schedule; used to drop stale alarm events. */
+    val scheduleRevision: Long = 0L,
 ) {
     val timeText: String get() = "%02d:%02d".format(hour, minute)
 }
@@ -200,6 +202,14 @@ object AlarmMath {
         val earliest = wakeAt.minusSeconds(120)
         return !now.isBefore(earliest) && now.isBefore(main)
     }
+
+    /**
+     * A broadcast created before a schedule change carries the revision that was
+     * current at that moment. After an edit of the alarm the stored revision is
+     * bumped, so an event carrying a different revision is stale and must be
+     * ignored instead of firing based on assumptions.
+     */
+    fun isEventStale(intentRevision: Long, alarm: Alarm): Boolean = intentRevision != alarm.scheduleRevision
 
     fun dayMask(days: Set<DayOfWeek>): Int = days.fold(0) { acc, d -> acc or (1 shl (d.value - 1)) }
 

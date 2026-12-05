@@ -93,4 +93,31 @@ class SleepDatabaseMigrationTest {
         }
         migrated.close()
     }
+
+    @Test
+    fun migrate4To5AddsScheduleRevisionWithoutTouchingAlarms() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase(databaseName)
+
+        val old = helper.createDatabase(databaseName, 4)
+        old.execSQL(
+            "INSERT INTO alarms (hour, minute, label, daysMask, soundKey, volume, gradual, windowMinutes, enabled, repeatWeekly, snoozeMinutes, lastTriggered) " +
+                "VALUES (7, 30, 'Подъём', 1, 'dawn_light', 0.8, 1, 10, 1, 1, 10, NULL)"
+        )
+        old.close()
+
+        val migrated = helper.runMigrationsAndValidate(
+            databaseName,
+            5,
+            true,
+            SleepDatabase.MIGRATION_4_5,
+        )
+        migrated.query("SELECT hour, minute, scheduleRevision FROM alarms").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(7, cursor.getInt(0))
+            assertEquals(30, cursor.getInt(1))
+            assertEquals(0, cursor.getInt(2))
+        }
+        migrated.close()
+    }
 }

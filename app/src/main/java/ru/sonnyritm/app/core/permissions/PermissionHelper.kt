@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.Manifest
 import androidx.core.app.NotificationManagerCompat
 import ru.sonnyritm.app.core.tracking.UsageAccess
 
@@ -14,6 +15,8 @@ data class PermissionState(
     val usageAccess: Boolean,
     val exactAlarms: Boolean,
     val notifications: Boolean,
+    /** True on Android 14+ when the full-screen-intent permission is granted. */
+    val fullScreenIntent: Boolean = true,
 )
 
 object PermissionHelper {
@@ -25,7 +28,13 @@ object PermissionHelper {
         } else {
             (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
         }
-        return PermissionState(UsageAccess.hasAccess(context), exact, notifications)
+        val fullScreenIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.USE_FULL_SCREEN_INTENT,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        } else true
+        return PermissionState(UsageAccess.hasAccess(context), exact, notifications, fullScreenIntent)
     }
 
     fun usageAccessIntent(context: Context): Intent =

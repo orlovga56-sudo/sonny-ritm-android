@@ -69,10 +69,10 @@ Health Connect. Приложение помогает заметить связ�
 
 ## Скачать
 
-Актуальный опубликованный релиз — **v1.4.0**:
+Актуальный опубликованный релиз — **v1.4.1**:
 [GitHub Releases](https://github.com/orlovga56-sudo/sonny-ritm-android/releases).
 Прямая ссылка на APK:
-[app-release.apk](https://github.com/orlovga56-sudo/sonny-ritm-android/releases/download/v1.4.0/app-release.apk).
+[app-release.apk](https://github.com/orlovga56-sudo/sonny-ritm-android/releases/download/v1.4.1/app-release.apk).
 
 Версия подписывается постоянным ключом из GitHub Secrets. Подробнее — в
 [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
@@ -141,9 +141,14 @@ ANDROID_KEY_PASSWORD
 - `SleepAnalyticsTest` — статистика учитывает только ночи с известной
   продолжительностью и не завышает сон после правки.
 - `AlarmMathTest` — дни недели, повторы, окно Smart Wake, переход на летнее
-  время и защита от отрицательного ramp.
-- `SleepDatabaseMigrationTest` (androidTest) — миграции Room 2 → 3 и 3 → 4
-  с сохранением записей.
+  время, защита от отрицательного ramp и от устаревших событий
+  (schedule revision).
+- `AlarmVolumeTest` — расчёт громкости плавного нарастания, даббинг во время
+  ramp, восстановление после фокуса, основная фаза.
+- `DiagnosticsReportTest` — отчёт диагностики содержит технические данные и
+  не содержит личных данных.
+- `SleepDatabaseMigrationTest` (androidTest) — миграции Room 2 → 3, 3 → 4 и
+  4 → 5 с сохранением записей.
 - `SleepEditStorageTest` (androidTest) — сохранение правки без дублирования
   интервалов.
 - `BackupRestoreTest` (androidTest) — восстановление после перезапуска, стадии,
@@ -207,4 +212,4 @@ MIT — см. [LICENSE](LICENSE).
 
 ## Идентификатор
 
-`ru.sonnyritm.app`, версия 1.4.0.
+`ru.sonnyritm.app`, версия 1.4.1.
