@@ -330,7 +330,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 "Пропущено дубликатов: ${summary.nightsSkipped + summary.alarmsSkipped + summary.wellbeingSkipped}."
                         },
                         onFailure = { error ->
-                            "Файл не восстановлен: ${error.message ?: "некорректная резервная копия"}."
+                            "Резервная копия не восстановлена, данные не изменены: " +
+                                "${error.message ?: "некорректная резервная копия"}."
                         },
                     ),
                 )

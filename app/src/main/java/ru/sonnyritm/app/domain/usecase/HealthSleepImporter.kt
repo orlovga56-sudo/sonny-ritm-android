@@ -59,46 +59,91 @@ object HealthSleepImporter {
             if (end.isAfter(start)) RawSleepStage(start, end, stage.type) else null
         }
 
-        val deep = unionMinutes(clipped.filter { it.type == RawSleepStageType.DEEP })
-        val rem = unionMinutes(clipped.filter { it.type == RawSleepStageType.REM })
-        val light = unionMinutes(clipped.filter { it.type == RawSleepStageType.LIGHT })
-        val sleep = unionMinutes(
-            clipped.filter {
-                it.type == RawSleepStageType.DEEP ||
-                    it.type == RawSleepStageType.REM ||
-                    it.type == RawSleepStageType.LIGHT ||
-                    it.type == RawSleepStageType.SLEEPING
-            }
-        )
+        val resolved = resolveMinutes(clipped, inBedMinutes)
 
         return HealthSleepImport(
             bedTime = session.start,
             wakeTime = session.end,
-            sleepMinutes = sleep.takeIf { it > 0 }?.coerceAtMost(inBedMinutes),
+            sleepMinutes = resolved.sleepMinutes.takeIf { it > 0 },
             inBedMinutes = inBedMinutes,
-            deepMinutes = deep.takeIf { it > 0 },
-            remMinutes = rem.takeIf { it > 0 },
-            lightMinutes = light.takeIf { it > 0 },
+            deepMinutes = resolved.deepMinutes.takeIf { it > 0 },
+            remMinutes = resolved.remMinutes.takeIf { it > 0 },
+            lightMinutes = resolved.lightMinutes.takeIf { it > 0 },
             sourceLabel = session.sourceLabel,
         )
     }
 
-    private fun unionMinutes(stages: List<RawSleepStage>): Int {
-        if (stages.isEmpty()) return 0
-        val sorted = stages.sortedBy { it.start }
-        var total = 0L
-        var currentStart = sorted.first().start
-        var currentEnd = sorted.first().end
-        for (stage in sorted.drop(1)) {
-            if (!stage.start.isAfter(currentEnd)) {
-                if (stage.end.isAfter(currentEnd)) currentEnd = stage.end
-            } else {
-                total += Duration.between(currentStart, currentEnd).toMinutes()
-                currentStart = stage.start
-                currentEnd = stage.end
+    private data class ResolvedMinutes(
+        val sleepMinutes: Int,
+        val deepMinutes: Int,
+        val remMinutes: Int,
+        val lightMinutes: Int,
+    )
+
+    /**
+     * Builds a disjoint timeline so contradictory, overlapping stage records
+     * cannot be counted twice. If a source reports different stages for the
+     * same instant, the more specific/safer stage wins: AWAKE first (it removes
+     * time from sleep), then DEEP, REM, LIGHT and generic SLEEPING. UNKNOWN is
+     * never counted as sleep.
+     *
+     * The resulting deep+REM+light sum can never exceed the sleep total, and the
+     * sleep total can never exceed time in bed.
+     */
+    private fun resolveMinutes(stages: List<RawSleepStage>, inBedMinutes: Int): ResolvedMinutes {
+        if (stages.isEmpty()) return ResolvedMinutes(0, 0, 0, 0)
+
+        val boundaries = stages
+            .flatMap { listOf(it.start, it.end) }
+            .distinct()
+            .sorted()
+
+        var deepSeconds = 0L
+        var remSeconds = 0L
+        var lightSeconds = 0L
+        var genericSleepSeconds = 0L
+
+        for (index in 0 until boundaries.size - 1) {
+            val segmentStart = boundaries[index]
+            val segmentEnd = boundaries[index + 1]
+            if (!segmentEnd.isAfter(segmentStart)) continue
+
+            // Boundaries contain every stage edge, so an overlapping stage
+            // covers the whole segment.
+            val winner = stages
+                .asSequence()
+                .filter { !it.start.isAfter(segmentStart) && !it.end.isBefore(segmentEnd) }
+                .minByOrNull { priority(it.type) }
+                ?.type
+                ?: continue
+
+            val seconds = Duration.between(segmentStart, segmentEnd).seconds
+            when (winner) {
+                RawSleepStageType.DEEP -> deepSeconds += seconds
+                RawSleepStageType.REM -> remSeconds += seconds
+                RawSleepStageType.LIGHT -> lightSeconds += seconds
+                RawSleepStageType.SLEEPING -> genericSleepSeconds += seconds
+                RawSleepStageType.AWAKE, RawSleepStageType.UNKNOWN -> Unit
             }
         }
-        total += Duration.between(currentStart, currentEnd).toMinutes()
-        return total.toInt()
+
+        val sleepMinutes = ((deepSeconds + remSeconds + lightSeconds + genericSleepSeconds) / 60L)
+            .toInt()
+            .coerceAtMost(inBedMinutes)
+        return ResolvedMinutes(
+            sleepMinutes = sleepMinutes,
+            deepMinutes = (deepSeconds / 60L).toInt(),
+            remMinutes = (remSeconds / 60L).toInt(),
+            lightMinutes = (lightSeconds / 60L).toInt(),
+        )
+    }
+
+    private fun priority(type: RawSleepStageType): Int = when (type) {
+        RawSleepStageType.AWAKE -> 0
+        RawSleepStageType.DEEP -> 1
+        RawSleepStageType.REM -> 2
+        RawSleepStageType.LIGHT -> 3
+        RawSleepStageType.SLEEPING -> 4
+        RawSleepStageType.UNKNOWN -> 5
     }
 }

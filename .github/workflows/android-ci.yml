@@ -8,28 +8,100 @@ on:
   pull_request:
     branches: [ main ]
 
+# Least privilege: every job gets read-only access unless it is explicitly
+# granted more. Only the publish job may write to the repository.
 permissions:
-  contents: write
+  contents: read
+
+env:
+  # SHA-256 fingerprint of the project release certificate. This must match
+  # the certificate used by v1.3.0/v1.3.1 (v1.2.0 was signed with a different,
+  # throwaway key). Changing it is a deliberate key rotation, see
+  # docs/RELEASE_SIGNING.md.
+  EXPECTED_CERT_SHA256: '5a99fb8cf71ebdfbf62bfeb3ac61274002982fa052df05ea79f579f3c3bbcc86'
 
 concurrency:
   group: android-ci-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  # Runs only for vX.Y.Z tags and validates every release invariant before any
+  # build or publication happens. If any check fails, publish never runs.
+  verify-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require strict SemVer tag (vX.Y.Z)
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$tag' is not a strict SemVer version (vX.Y.Z)."
+            exit 1
+          fi
+      - name: Read version from Gradle
+        id: version
+        run: |
+          name=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          code=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts)
+          if [ -z "$name" ] || [ -z "$code" ]; then
+            echo "::error::Could not read versionName/versionCode from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Gradle version: $name ($code)"
+      - name: Tag must match the Gradle version
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          gradle_version="${{ steps.version.outputs.name }}"
+          if [ "$tag_version" != "$gradle_version" ]; then
+            echo "::error::Tag v$tag_version does not match versionName $gradle_version."
+            exit 1
+          fi
+      - name: Tag must be new and must not have been published
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::error::Release $GITHUB_REF_NAME already exists. Tags must not be reused."
+            exit 1
+          fi
+          remote_sha=$(git ls-remote origin "refs/tags/$GITHUB_REF_NAME^{}" | awk '{print $1}')
+          if [ -z "$remote_sha" ]; then
+            remote_sha=$(git ls-remote origin "refs/tags/$GITHUB_REF_NAME" | awk '{print $1}')
+          fi
+          if [ "$remote_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME points to '$remote_sha', not the commit being built ('$GITHUB_SHA'). Refusing to publish a moved tag."
+            exit 1
+          fi
+      - name: versionCode must be greater than the last published release
+        run: |
+          new_code="${{ steps.version.outputs.code }}"
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq '.[] | select(.draft == false) | .body' 2>/dev/null \
+            | grep -oP 'versionCode[^0-9]*\K[0-9]+' | sort -n | tail -n 1 || true)
+          previous=${previous:-0}
+          echo "Previous published versionCode: $previous; new versionCode: $new_code"
+          if [ "$new_code" -le "$previous" ]; then
+            echo "::error::versionCode $new_code must be greater than the last published versionCode $previous."
+            exit 1
+          fi
+
   build:
     runs-on: ubuntu-latest
     outputs:
       versionName: ${{ steps.version.outputs.name }}
       versionCode: ${{ steps.version.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@v6
       - name: Read version from Gradle
         id: version
         run: |
@@ -87,7 +159,18 @@ jobs:
               exit 1
             fi
             "$apksigner" verify --print-certs "$apk"
-            echo "Release APK signed with the configured release keystore."
+            cert=$(printf '%s\n' "$("$apksigner" verify --print-certs "$apk")" | grep -oP 'certificate SHA-256 digest:\s*\K[0-9a-f]+' | head -n 1)
+            if [ -z "$cert" ]; then
+              echo "::error::Could not read the signer certificate SHA-256 from the release APK."
+              exit 1
+            fi
+            echo "Signer certificate SHA-256: $cert"
+            echo "Expected certificate SHA-256: $EXPECTED_CERT_SHA256"
+            if [ "$(printf '%s' "$cert" | tr 'A-F' 'a-f')" != "$(printf '%s' "$EXPECTED_CERT_SHA256" | tr 'A-F' 'a-f')" ]; then
+              echo "::error::Release APK is signed with an unexpected certificate. Refusing to publish."
+              exit 1
+            fi
+            echo "Release APK signed with the expected project certificate."
           else
             if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
               echo "::error::Release signing secrets are incomplete. A tagged release must be signed; refusing to continue."
@@ -98,21 +181,21 @@ jobs:
           fi
       - name: Upload unit test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-reports
           path: app/build/reports/tests/testDebugUnitTest
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sleep-rhythm-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
       - name: Upload release APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sleep-rhythm-release-apk
           path: app/build/outputs/apk/release/*.apk
@@ -122,14 +205,14 @@ jobs:
   instrumentation:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@v6
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -146,7 +229,7 @@ jobs:
           script: ./gradlew :app:connectedDebugAndroidTest
       - name: Upload instrumented test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-test-reports
           path: app/build/reports/androidTests/connected
@@ -155,14 +238,17 @@ jobs:
 
   publish:
     # A release is created only from an explicit vX.Y.Z tag, never from a
-    # regular push to main. The job refuses to run without a real signing key.
+    # regular push to main. verify-release has already validated the tag,
+    # versionName, versionCode and that the release does not exist yet.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [ build, instrumentation ]
+    needs: [ verify-release, build, instrumentation ]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Download release APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: sleep-rhythm-release-apk
           path: release-apk
@@ -179,7 +265,8 @@ jobs:
               exit 1
             fi
           done
-      - name: Verify APK signature
+      - name: Verify APK signature and certificate
+        id: cert
         run: |
           apk=$(find release-apk -name '*.apk' | head -n 1)
           if [ -z "$apk" ]; then
@@ -191,7 +278,24 @@ jobs:
             echo "::error::apksigner was not found in the Android SDK."
             exit 1
           fi
-          "$apksigner" verify --print-certs "$apk"
+          report=$("$apksigner" verify --print-certs "$apk")
+          printf '%s\n' "$report"
+          cert=$(printf '%s\n' "$report" | grep -oP 'certificate SHA-256 digest:\s*\K[0-9a-f]+' | head -n 1)
+          if [ -z "$cert" ]; then
+            echo "::error::Could not read the signer certificate SHA-256."
+            exit 1
+          fi
+          if [ "$(printf '%s' "$cert" | tr 'A-F' 'a-f')" != "$(printf '%s' "$EXPECTED_CERT_SHA256" | tr 'A-F' 'a-f')" ]; then
+            echo "::error::APK certificate SHA-256 '$cert' does not match the expected '$EXPECTED_CERT_SHA256'. Refusing to publish."
+            exit 1
+          fi
+          if "$apksigner" verify "$apk" >/dev/null 2>&1; then
+            : # verified above
+          else
+            echo "::error::apksigner verification failed."
+            exit 1
+          fi
+          echo "cert_sha256=$cert" >> "$GITHUB_OUTPUT"
           echo "APK=$apk" >> "$GITHUB_ENV"
       - name: Compute SHA-256
         id: sha
@@ -208,25 +312,32 @@ jobs:
             exit 1
           fi
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: Sleep Rhythm ${{ github.ref_name }}
           files: release-apk/*.apk
           fail_on_unmatched_files: true
+          overwrite_files: false
           generate_release_notes: true
           body: |
-            APK: `app-release.apk` (signed with the project release key)
+            ## Sleep Rhythm ${{ needs.build.outputs.versionName }}
 
-            SHA-256: `${{ steps.sha.outputs.sha256 }}`
+            - **versionName:** `${{ needs.build.outputs.versionName }}`
+            - **versionCode:** `${{ needs.build.outputs.versionCode }}`
+            - **APK:** `app-release.apk`
+            - **APK SHA-256:** `${{ steps.sha.outputs.sha256 }}`
+            - **Certificate SHA-256:** `${{ steps.cert.outputs.cert_sha256 }}`
 
-            versionName: `${{ needs.build.outputs.versionName }}`
-            versionCode: `${{ needs.build.outputs.versionCode }}`
+            ### Установка обновления
 
-            > **Обновление с v1.2.0.** Версия v1.2.0 была подписана одноразовым
-            > debug-ключом GitHub Actions. Установить v1.3.0 поверх неё нельзя:
-            > Android отклонит обновление из-за другой подписи. Один раз удалите
-            > v1.2.0 и установите v1.3.0 заново. Данные v1.2.0 при удалении будут
-            > потеряны — в ней ещё нет экспорта. После установки v1.3.0 сразу
-            > сделайте резервную копию: «Настройки → Резервная копия».
-            > Дальнейшие обновления будут проходить поверх без потери данных.
+            - Обновитесь на эту версию поверх любой более ранней сборки
+              Sleep Rhythm, подписанной тем же ключом (v1.3.0 и новее).
+            - Удалять приложение при обновлении не нужно, данные сохраняются.
+            - После установки сразу создайте резервную копию:
+              «Настройки → Резервная копия».
+            - Если приложение было установлено из v1.2.0 или более ранней
+              версии с другой подписью, Android отклонит обновление. Такую
+              сборку нужно один раз переустановить вручную — см. README.
+
+            ---

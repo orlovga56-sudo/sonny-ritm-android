@@ -125,6 +125,74 @@ class HealthSleepImporterTest {
     }
 
     @Test
+    fun `overlapping stages of different types are not double counted`() {
+        val result = HealthSleepImporter.build(
+            session(
+                stages = listOf(
+                    stage("23:00", "02:00", RawSleepStageType.LIGHT),
+                    // Contradictory data from the source: the same hour is
+                    // reported once as deep, once as REM and once as awake.
+                    stage("00:00", "01:00", RawSleepStageType.DEEP),
+                    stage("00:30", "01:30", RawSleepStageType.REM),
+                    stage("00:45", "01:15", RawSleepStageType.AWAKE),
+                )
+            ),
+            now,
+            zone,
+        )
+        assertNotNull(result)
+        // 23:00-00:00 light (60) + 00:00-00:45 deep (45) + 00:45-01:15 awake
+        // (removed from sleep) + 01:15-01:30 rem (15) + 01:30-02:00 light (30).
+        assertEquals(150, result!!.sleepMinutes)
+        assertEquals(45, result.deepMinutes)
+        assertEquals(15, result.remMinutes)
+        assertEquals(90, result.lightMinutes)
+        // Stage totals can never exceed the confirmed sleep duration.
+        assertEquals(
+            result.sleepMinutes,
+            (result.deepMinutes ?: 0) + (result.remMinutes ?: 0) + (result.lightMinutes ?: 0),
+        )
+    }
+
+    @Test
+    fun `unknown and awake stages never become sleep`() {
+        val result = HealthSleepImporter.build(
+            session(
+                stages = listOf(
+                    stage("23:00", "01:00", RawSleepStageType.UNKNOWN),
+                    stage("01:00", "03:00", RawSleepStageType.AWAKE),
+                )
+            ),
+            now,
+            zone,
+        )
+        assertNotNull(result)
+        assertNull(result!!.sleepMinutes)
+        assertNull(result.deepMinutes)
+        assertNull(result.remMinutes)
+        assertNull(result.lightMinutes)
+        assertEquals(480, result.inBedMinutes)
+        assertEquals(SleepDataQuality.IN_BED_ONLY, result.quality)
+    }
+
+    @Test
+    fun `inverted stage is ignored and does not inflate sleep`() {
+        val reversed = RawSleepStage(
+            start = at(today, "05:00"),
+            end = at(today, "04:00"),
+            type = RawSleepStageType.DEEP,
+        )
+        val result = HealthSleepImporter.build(
+            session(stages = listOf(reversed, stage("23:00", "00:00", RawSleepStageType.LIGHT))),
+            now,
+            zone,
+        )
+        assertEquals(60, result!!.sleepMinutes)
+        assertEquals(60, result.lightMinutes)
+        assertNull(result.deepMinutes)
+    }
+
+    @Test
     fun `stage duration is not trusted outside the session`() {
         val result = HealthSleepImporter.build(
             session(

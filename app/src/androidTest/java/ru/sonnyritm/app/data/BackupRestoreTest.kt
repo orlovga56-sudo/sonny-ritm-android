@@ -59,7 +59,7 @@ class BackupRestoreTest {
         context = context,
         database = database,
         settingsRepository = settings,
-        appVersion = "1.3.1",
+        appVersion = "1.3.2",
     )
 
     private fun seedNight(date: String = "2026-12-02") = runBlocking {
@@ -179,6 +179,47 @@ class BackupRestoreTest {
         val kept = db.sleepDao().getNight("2026-12-02")!!.night
         assertEquals("local", kept.note)
         assertEquals(360, kept.estimatedSleepMinutes)
+    }
+
+    @Test
+    fun restoreRollsBackDatabaseAndSettingsWhenARoomWriteFails() = runBlocking {
+        seedNight()
+        val json = manager().exportJson()
+
+        // Simulate a fresh installation: no nights, alarms or wellbeing yet.
+        db.openHelper.writableDatabase.apply {
+            execSQL("DELETE FROM sleep_intervals")
+            execSQL("DELETE FROM sleep_nights")
+            execSQL("DELETE FROM alarms")
+            execSQL("DELETE FROM wellbeing")
+        }
+
+        // The settings currently on the device must survive a failed restore.
+        settings.flow.value = UserSettings(
+            displayName = "Текущее имя",
+            sleepLatencyMinutes = 20,
+            manualSleepStartedAt = 777_000,
+        )
+        val before = settings.current
+
+        // Fail deliberately while the transaction is writing alarms, after the
+        // night rows have already been inserted inside the same transaction.
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_alarm_insert BEFORE INSERT ON alarms " +
+                "BEGIN SELECT RAISE(ABORT, 'simulated backup failure'); END;"
+        )
+        try {
+            val result = manager().importJson(json)
+            assertTrue("Restore must fail when a Room write fails", result.isFailure)
+        } finally {
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_alarm_insert")
+        }
+
+        // Nothing may be left half-restored.
+        assertEquals(0, db.sleepDao().getAllNights().size)
+        assertEquals(0, db.alarmDao().getAll().size)
+        assertEquals(0, db.wellbeingDao().getAll().size)
+        assertEquals(before, settings.current)
     }
 
     @Test
