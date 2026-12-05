@@ -84,60 +84,72 @@ class BackupManager(
         var wellbeingImported = 0
         var wellbeingSkipped = 0
 
-        database.withTransaction {
-            for (night in file.nights) {
-                if (database.sleepDao().getNight(night.date) != null) {
-                    nightsSkipped++
-                    continue
-                }
-                val domain = night.toDomain()
-                database.sleepDao().saveNight(
-                    domain.toEntity(),
-                    domain.intervals.map { it.toEntity(0) },
+        // Settings live in DataStore, so they cannot join the Room transaction.
+        // Apply them first and roll them back if the database part fails: the
+        // user either gets the whole backup or no changes at all.
+        val previousSettings = settingsRepository.settings.first()
+        try {
+            settingsRepository.update { current ->
+                current.copy(
+                    onboardingComplete = file.settings.onboardingComplete || current.onboardingComplete,
+                    displayName = file.settings.displayName,
+                    sleepLatencyMinutes = file.settings.sleepLatencyMinutes,
+                    teenMode = file.settings.teenMode,
+                    healthConnectEnabled = file.settings.healthConnectEnabled,
+                    useAutomaticTracking = file.settings.useAutomaticTracking,
+                    morningPlan = file.settings.morningPlan,
+                    // manualSleepStartedAt is deliberately preserved: an old
+                    // backup must not resume an in-progress manual sleep and
+                    // produce an implausibly long record.
                 )
-                nightsImported++
             }
 
-            val existingAlarms = database.alarmDao().getAll().toMutableList()
-            for (alarm in file.alarms) {
-                val duplicate = existingAlarms.any {
-                    it.hour == alarm.hour &&
-                        it.minute == alarm.minute &&
-                        it.label == alarm.label &&
-                        it.daysMask == alarm.daysMask &&
-                        it.soundKey == alarm.soundKey &&
-                        it.repeatWeekly == alarm.repeatWeekly
+            database.withTransaction {
+                for (night in file.nights) {
+                    if (database.sleepDao().getNight(night.date) != null) {
+                        nightsSkipped++
+                        continue
+                    }
+                    val domain = night.toDomain()
+                    database.sleepDao().saveNight(
+                        domain.toEntity(),
+                        domain.intervals.map { it.toEntity(0) },
+                    )
+                    nightsImported++
                 }
-                if (duplicate) {
-                    alarmsSkipped++
-                } else {
-                    val entity = alarm.toDomain().copy(id = 0).toEntity()
-                    database.alarmDao().insert(entity)
-                    existingAlarms += entity
-                    alarmsImported++
+
+                val existingAlarms = database.alarmDao().getAll().toMutableList()
+                for (alarm in file.alarms) {
+                    val duplicate = existingAlarms.any {
+                        it.hour == alarm.hour &&
+                            it.minute == alarm.minute &&
+                            it.label == alarm.label &&
+                            it.daysMask == alarm.daysMask &&
+                            it.soundKey == alarm.soundKey &&
+                            it.repeatWeekly == alarm.repeatWeekly
+                    }
+                    if (duplicate) {
+                        alarmsSkipped++
+                    } else {
+                        val entity = alarm.toDomain().copy(id = 0).toEntity()
+                        database.alarmDao().insert(entity)
+                        existingAlarms += entity
+                        alarmsImported++
+                    }
+                }
+
+                for (item in file.wellbeing) {
+                    if (database.wellbeingDao().get(item.date) != null) {
+                        wellbeingSkipped++
+                    } else {
+                        database.wellbeingDao().save(item.toDomain().toEntity())
+                        wellbeingImported++
+                    }
                 }
             }
-
-            for (item in file.wellbeing) {
-                if (database.wellbeingDao().get(item.date) != null) {
-                    wellbeingSkipped++
-                } else {
-                    database.wellbeingDao().save(item.toDomain().toEntity())
-                    wellbeingImported++
-                }
-            }
-        }
-
-        settingsRepository.update { current ->
-            current.copy(
-                onboardingComplete = file.settings.onboardingComplete || current.onboardingComplete,
-                displayName = file.settings.displayName,
-                sleepLatencyMinutes = file.settings.sleepLatencyMinutes,
-                teenMode = file.settings.teenMode,
-                healthConnectEnabled = file.settings.healthConnectEnabled,
-                useAutomaticTracking = file.settings.useAutomaticTracking,
-                morningPlan = file.settings.morningPlan,
-            )
+        } catch (error: Throwable) {
+            runCatching { settingsRepository.update { previousSettings } }
+            throw error
         }
 
         return BackupSummary(

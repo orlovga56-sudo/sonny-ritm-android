@@ -72,6 +72,9 @@ data class BackupSettings(
     val healthConnectEnabled: Boolean = false,
     val useAutomaticTracking: Boolean = true,
     val morningPlan: String = "",
+    // `UserSettings.manualSleepStartedAt` is intentionally not backed up: it is
+    // a transient "sleep started" marker. Restoring an old value could create
+    // an implausibly long manual sleep, so the current value is left untouched.
 )
 
 data class BackupSummary(

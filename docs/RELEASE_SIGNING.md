@@ -75,14 +75,14 @@ gh secret list
 
 1. Поднимите `versionCode` (обязательно больше предыдущего) и `versionName` в
    `app/build.gradle.kts`.
-2. Убедитесь, что тег совпадает с `versionName`: тег `v1.3.0` требует
-   `versionName = "1.3.0"`. CI проверяет это и падает при несовпадении.
+2. Убедитесь, что тег совпадает с `versionName`: тег `v1.3.1` требует
+   `versionName = "1.3.1"`. CI проверяет это и падает при несовпадении.
 3. Запушьте изменения в `main`, затем создайте и запушьте тег:
 
 ```bash
-git tag v1.3.0
+git tag v1.3.1
 git push origin main
-git push origin v1.3.0
+git push origin v1.3.1
 ```
 
 Workflow `.github/workflows/android-ci.yml`:

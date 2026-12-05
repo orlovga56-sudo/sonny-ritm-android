@@ -80,7 +80,12 @@ class SleepEditCalculatorTest {
 
     @Test
     fun `a short nap stays on the same calendar day`() {
-        val result = SleepEditCalculator.edit(night(), "13:00", "15:00", zone)
+        val manual = night(
+            estimated = 120,
+            source = SleepSource.MANUAL,
+            intervals = listOf(SleepInterval(at(date, "13:00"), at(date, "15:00"))),
+        )
+        val result = SleepEditCalculator.edit(manual, "13:00", "15:00", zone)
         val edited = (result as SleepEditResult.Success).night
         assertEquals(at(date, "13:00"), edited.bedTime)
         assertEquals(at(date, "15:00"), edited.wakeTime)
@@ -134,6 +139,67 @@ class SleepEditCalculatorTest {
         assertTrue(second.note.contains("исправлено вручную", ignoreCase = true))
         assertEquals(1, Regex("исправлено вручную", RegexOption.IGNORE_CASE).findAll(second.note).count())
         assertFalse(second.note.isBlank())
+    }
+
+    @Test
+    fun `health connect record with stages but no intervals becomes unknown after editing`() {
+        val health = night(
+            estimated = 470,
+            source = SleepSource.HEALTH_CONNECT,
+            intervals = emptyList(),
+        ).copy(
+            deepSleepMinutes = 90,
+            remSleepMinutes = 80,
+            lightSleepMinutes = 300,
+        )
+        val edited = (SleepEditCalculator.edit(health, "23:00", "07:00", zone) as SleepEditResult.Success).night
+
+        // 8 hours in bed must not silently become 8 hours of sleep.
+        assertNull(edited.estimatedSleepMinutes)
+        assertEquals(480, edited.inBedMinutes)
+        assertNull(edited.deepSleepMinutes)
+        assertNull(edited.remSleepMinutes)
+        assertNull(edited.lightSleepMinutes)
+        assertEquals(SleepDataQuality.IN_BED_ONLY, edited.dataQuality)
+        assertTrue(edited.intervals.isEmpty())
+        assertTrue(edited.manuallyEdited)
+    }
+
+    @Test
+    fun `health connect record without stages stays unknown after editing`() {
+        val health = night(
+            estimated = null,
+            source = SleepSource.HEALTH_CONNECT,
+            intervals = emptyList(),
+        ).copy(confidence = SleepConfidence.LOW)
+        val edited = (SleepEditCalculator.edit(health, "23:30", "06:30", zone) as SleepEditResult.Success).night
+
+        assertNull(edited.estimatedSleepMinutes)
+        assertEquals(420, edited.inBedMinutes)
+        assertEquals(SleepDataQuality.IN_BED_ONLY, edited.dataQuality)
+    }
+
+    @Test
+    fun `manual record keeps its real interval duration after editing`() {
+        val manual = night(
+            estimated = 420,
+            source = SleepSource.MANUAL,
+            intervals = listOf(SleepInterval(at(date.minusDays(1), "23:00"), at(date, "07:00"))),
+        )
+        val edited = (SleepEditCalculator.edit(manual, "23:30", "06:30", zone) as SleepEditResult.Success).night
+
+        assertEquals(420, edited.estimatedSleepMinutes)
+        assertEquals(420, edited.inactivityMinutes)
+        assertEquals(1, edited.intervals.size)
+        assertEquals(SleepDataQuality.MANUAL_ESTIMATE, edited.dataQuality)
+    }
+
+    @Test
+    fun `editing to a shorter window reduces the previous duration`() {
+        val edited = (SleepEditCalculator.edit(night(), "23:45", "06:30", zone) as SleepEditResult.Success).night
+        assertEquals(405, edited.inBedMinutes)
+        assertEquals(400, edited.estimatedSleepMinutes)
+        assertTrue(edited.estimatedSleepMinutes!! < 480)
     }
 
     @Test

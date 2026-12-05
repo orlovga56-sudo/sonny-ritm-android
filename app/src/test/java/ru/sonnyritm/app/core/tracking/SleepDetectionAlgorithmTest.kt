@@ -1,6 +1,7 @@
 package ru.sonnyritm.app.core.tracking
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -36,6 +37,8 @@ class SleepDetectionAlgorithmTest {
         assertEquals(SleepConfidence.MEDIUM, result.confidence)
         assertEquals(at(today.minusDays(1), "22:45"), result.bedTime)
         assertEquals(at(today, "07:05"), result.wakeTime)
+        assertTrue(result.hasReliableData)
+        assertNull(result.unfinishedSince)
     }
 
     @Test
@@ -120,7 +123,7 @@ class SleepDetectionAlgorithmTest {
     }
 
     @Test
-    fun `a later screen off does not invalidate the completed night`() {
+    fun `a later screen off blocks confirmation of the final wake`() {
         val today = LocalDate.of(2026, 12, 2)
         val events = listOf(
             ScreenEvent(at(today.minusDays(1), "22:45"), ScreenEventType.SCREEN_OFF),
@@ -128,9 +131,71 @@ class SleepDetectionAlgorithmTest {
             ScreenEvent(at(today, "08:00"), ScreenEventType.SCREEN_OFF),
         )
         val result = algorithm.detect(events, at(today, "09:00"), 15)
-        assertTrue(result.hasReliableData)
-        assertEquals(at(today, "07:05"), result.wakeTime)
+        // The 07:05 screen-on is a real event, but the later screen-off means the
+        // app cannot know whether the night really ended. Keep the data partial.
+        assertFalse(result.hasReliableData)
+        assertNull(result.wakeTime)
+        assertNull(result.estimatedSleepMinutes)
+        assertEquals(1, result.intervals.size)
+        assertEquals(at(today.minusDays(1), "22:45"), result.intervals.single().start)
+        assertEquals(at(today, "07:05"), result.intervals.single().end)
         assertEquals(at(today, "08:00"), result.unfinishedSince)
+        assertTrue(result.reason!!.contains("окончательное пробуждение не подтверждено"))
+    }
+
+    @Test
+    fun `single unfinished interval does not produce sleep data`() {
+        val today = LocalDate.of(2026, 12, 2)
+        val events = listOf(
+            ScreenEvent(at(today.minusDays(1), "23:00"), ScreenEventType.SCREEN_OFF),
+        )
+        val result = algorithm.detect(events, at(today, "09:00"), 15)
+        assertFalse(result.hasReliableData)
+        assertTrue(result.intervals.isEmpty())
+        assertNull(result.bedTime)
+        assertNull(result.wakeTime)
+        assertEquals(at(today.minusDays(1), "23:00"), result.unfinishedSince)
+        assertEquals(SleepConfidence.NONE, result.confidence)
+    }
+
+    @Test
+    fun `completed intervals plus an unfinished interval stay partial`() {
+        val today = LocalDate.of(2026, 12, 2)
+        val events = listOf(
+            ScreenEvent(at(today.minusDays(1), "22:45"), ScreenEventType.SCREEN_OFF),
+            ScreenEvent(at(today, "02:10"), ScreenEventType.SCREEN_ON),
+            ScreenEvent(at(today, "02:15"), ScreenEventType.SCREEN_OFF),
+            ScreenEvent(at(today, "07:05"), ScreenEventType.SCREEN_ON),
+            ScreenEvent(at(today, "07:30"), ScreenEventType.SCREEN_OFF),
+        )
+        val result = algorithm.detect(events, at(today, "09:00"), 15)
+        assertFalse(result.hasReliableData)
+        assertEquals(2, result.intervals.size)
+        assertEquals(495, result.inactivityMinutes)
+        assertNull(result.wakeTime)
+        assertNull(result.estimatedSleepMinutes)
+        assertEquals(at(today, "07:30"), result.unfinishedSince)
+        assertTrue(result.reason!!.isNotBlank())
+    }
+
+    @Test
+    fun `night awakening followed by screen off is not the final wake`() {
+        val today = LocalDate.of(2026, 12, 2)
+        val events = listOf(
+            ScreenEvent(at(today.minusDays(1), "22:45"), ScreenEventType.SCREEN_OFF),
+            ScreenEvent(at(today, "02:10"), ScreenEventType.SCREEN_ON),
+            ScreenEvent(at(today, "02:15"), ScreenEventType.SCREEN_OFF),
+        )
+        val result = algorithm.detect(events, at(today, "09:00"), 15)
+        // Only the first screen-off interval is completed. Its end is an
+        // awakening, not a confirmed morning wake-up.
+        assertFalse(result.hasReliableData)
+        assertEquals(1, result.intervals.size)
+        assertEquals(205, result.inactivityMinutes)
+        assertNull(result.wakeTime)
+        assertNull(result.estimatedSleepMinutes)
+        assertEquals(at(today, "02:15"), result.unfinishedSince)
+        assertTrue(result.reason!!.contains("вручную"))
     }
 
     @Test

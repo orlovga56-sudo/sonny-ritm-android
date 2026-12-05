@@ -31,8 +31,17 @@ data class SleepDetectionResult(
      */
     val unfinishedSince: Instant? = null,
 ) {
+    /**
+     * A night is only saved automatically when the final wake-up is confirmed.
+     * If the screen is still off at the end of the window, the last completed
+     * interval is not proof that the user woke up for good, so the night must
+     * stay a partial result and can only be completed by hand.
+     */
     val hasReliableData: Boolean
-        get() = confidence != SleepConfidence.NONE && bedTime != null && wakeTime != null
+        get() = confidence != SleepConfidence.NONE &&
+            bedTime != null &&
+            wakeTime != null &&
+            unfinishedSince == null
 }
 
 /**
@@ -42,8 +51,10 @@ data class SleepDetectionResult(
  * Important rules:
  * - only SCREEN_ON / KEYGUARD_HIDDEN events close an interval; the 12:00 window
  *   boundary is not treated as a wake-up;
- * - an interval that is still open at the end is reported as unfinished and is
- *   excluded from the saved night;
+ * - an interval that is still open at the end is reported as unfinished: the
+ *   completed intervals are kept for a partial view, but the night is not
+ *   reliable and is not saved automatically because the final wake-up is
+ *   unconfirmed;
  * - duplicate and out-of-order events are tolerated by sorting and de-duplicating
  *   them before replaying the timeline.
  */
@@ -124,6 +135,28 @@ class SleepDetectionAlgorithm(private val zone: ZoneId = ZoneId.systemDefault())
             }
             .maxOfOrNull { it.at }
             ?: lastInteraction?.takeIf { it.isBefore(first.start) }
+
+        // An open screen-off period at the end means the final wake-up is not
+        // confirmed. Keep the completed intervals for a partial view, but never
+        // present the last completed screen-on as the final wake-up and never
+        // save the night as a finished, reliable one.
+        if (unfinishedSince != null) {
+            return SleepDetectionResult(
+                date = today,
+                bedTime = first.start,
+                wakeTime = null,
+                lastActivity = activityBeforeSleep,
+                intervals = intervals,
+                inactivityMinutes = total,
+                estimatedSleepMinutes = null,
+                awakenings = (intervals.size - 1).coerceAtLeast(0),
+                confidence = SleepConfidence.NONE,
+                reason = "Экран остаётся выключенным, поэтому окончательное пробуждение не подтверждено. " +
+                    "Показаны только завершённые интервалы; ночь не сохранена как завершённая. " +
+                    "Время пробуждения можно внести вручную.",
+                unfinishedSince = unfinishedSince,
+            )
+        }
 
         if (total < 90) {
             return SleepDetectionResult(

@@ -83,6 +83,28 @@ class BackupCodecTest {
     }
 
     @Test
+    fun `manual flag and sleep stages survive a round trip`() {
+        val source = validFile().copy(
+            nights = listOf(
+                night().copy(
+                    manuallyEdited = true,
+                    deepSleepMinutes = 90,
+                    remSleepMinutes = 80,
+                    lightSleepMinutes = 300,
+                )
+            )
+        )
+        val result = BackupCodec.decode(BackupCodec.encode(source))
+        assertTrue(result is BackupDecodeResult.Success)
+        val restored = (result as BackupDecodeResult.Success).file.nights.single()
+        assertTrue(restored.manuallyEdited)
+        assertEquals(90, restored.deepSleepMinutes)
+        assertEquals(80, restored.remSleepMinutes)
+        assertEquals(300, restored.lightSleepMinutes)
+        assertEquals(1, restored.intervals.size)
+    }
+
+    @Test
     fun `unknown fields are ignored for forward compatibility`() {
         val text = BackupCodec.encode(validFile())
         val withExtra = text.dropLast(1) + ",\"futureField\": {\"x\": 1}}"

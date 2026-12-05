@@ -3,7 +3,9 @@ package ru.sonnyritm.app.domain.usecase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import ru.sonnyritm.app.domain.model.SleepConfidence
 import ru.sonnyritm.app.domain.model.SleepNight
+import ru.sonnyritm.app.domain.model.SleepSource
 import ru.sonnyritm.app.domain.model.Wellbeing
 import java.time.LocalDate
 import java.time.LocalTime
@@ -41,6 +43,32 @@ class SleepAnalyticsTest {
         // 23:30 -> 1410, 22:00 -> 1320; average 1365.
         assertEquals(1365, stats.avgBedMinutes)
         assertEquals(4.0, stats.avgWellbeing!!, 0.001)
+    }
+
+    @Test
+    fun `stats do not count in-bed time as sleep after a manual correction`() {
+        val date = LocalDate.of(2026, 12, 2)
+        val health = SleepNight(
+            date = date,
+            bedTime = instant(date.minusDays(1), "21:00"),
+            wakeTime = instant(date, "07:00"),
+            estimatedSleepMinutes = 480,
+            confidence = SleepConfidence.MEDIUM,
+            source = SleepSource.HEALTH_CONNECT,
+            intervals = emptyList(),
+            deepSleepMinutes = 90,
+            remSleepMinutes = 90,
+            lightSleepMinutes = 300,
+        )
+        val edited = (SleepEditCalculator.edit(health, "23:00", "07:00", zone) as SleepEditResult.Success).night
+        val stats = SleepAnalytics.stats(listOf(edited), emptyList(), date, date, zone)
+
+        // The old 480 minutes were stage-based and cannot be recalculated after
+        // moving the boundaries without stage timestamps.
+        assertNull(stats.avgSleepMinutes)
+        assertEquals(0, stats.nightsWithData)
+        assertEquals(1, stats.nights)
+        assertEquals(480, edited.inBedMinutes)
     }
 
     @Test

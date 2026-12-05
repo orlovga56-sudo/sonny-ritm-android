@@ -23,6 +23,11 @@ sealed interface SleepEditResult {
  * Every derived value is recalculated in one place: duration, intervals,
  * awakenings and the manual-correction flag. Known sleep stages are dropped
  * because after moving the boundaries they can no longer be trusted.
+ *
+ * Time in bed is never turned into sleep: when the stored record has no real
+ * intervals (for example a Health Connect session with stages but without
+ * stage timestamps), the sleep duration becomes unknown instead of being
+ * replaced by the new bed-to-wake window.
  */
 object SleepEditCalculator {
     const val MIN_SLEEP_MINUTES = 5
@@ -66,22 +71,23 @@ object SleepEditCalculator {
             }
             .sortedBy { it.start }
         val intervals = mergeOverlaps(clipped)
-            .ifEmpty { listOf(SleepInterval(bed, wake)) }
-
+        val hasIntervals = intervals.isNotEmpty()
         val sleepFromIntervals = intervals.sumOf { it.minutes }
-        val sleepWasKnown = night.estimatedSleepMinutes != null
         val note = appendManualNote(night.note)
 
         val corrected = night.copy(
             bedTime = bed,
             wakeTime = wake,
             lastActivity = night.lastActivity?.takeIf { it.isBefore(bed) },
-            inactivityMinutes = sleepFromIntervals,
-            estimatedSleepMinutes = if (sleepWasKnown) sleepFromIntervals else null,
-            awakenings = if (sleepWasKnown) (intervals.size - 1).coerceAtLeast(0) else 0,
-            confidence = when {
-                sleepWasKnown && night.confidence == SleepConfidence.NONE -> SleepConfidence.LOW
-                else -> night.confidence
+            // Time in bed is known from the corrected boundaries, but it is not
+            // sleep. Only real sleep intervals can prove the sleep duration.
+            inactivityMinutes = if (hasIntervals) sleepFromIntervals else minutes.toInt(),
+            estimatedSleepMinutes = if (hasIntervals) sleepFromIntervals else null,
+            awakenings = if (hasIntervals) (intervals.size - 1).coerceAtLeast(0) else 0,
+            confidence = if (hasIntervals) {
+                if (night.confidence == SleepConfidence.NONE) SleepConfidence.LOW else night.confidence
+            } else {
+                SleepConfidence.LOW
             },
             intervals = intervals,
             note = note,
