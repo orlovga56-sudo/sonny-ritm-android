@@ -69,6 +69,12 @@ class AlarmService : Service() {
     private var audioFocusRequest: AudioFocusRequest? = null
     private var playback: AlarmPlaybackController? = null
     private var rampTicks = 0
+    private var testAlarm: Alarm? = null
+    private var testCountdown: Runnable? = null
+    @Volatile var testCountdownRemainingMs: Long = 10_000L
+    @Volatile var testPlaybackStarted: Boolean = false
+    @Volatile var testError: String? = null
+    var testProgressListener: ((Long) -> Unit)? = null
 
     private val autoStop = Runnable {
         Log.w("AlarmService", "Alarm reached the ${MAX_RING_MS / 60_000} min limit and was stopped")
@@ -189,6 +195,7 @@ class AlarmService : Service() {
             // A Smart Wake ramp is a quiet helper: it must not turn the screen
             // on or open the alarm screen before the main alarm.
             fullScreen = startFull,
+            soundFallback = false,
         )
         try {
             startForeground(NotificationHelper.ALARM_NOTIFICATION_ID, notification)
@@ -201,10 +208,26 @@ class AlarmService : Service() {
         }
         handler.removeCallbacks(autoStop)
         handler.postDelayed(autoStop, ringLimitMs)
-        requestAudioFocus()
-        val fallback = startPlayback(model, startFull)
-        lastFallbackUsed = fallback
-        return fallback
+        lastFocusAcquired = requestAudioFocus()
+        var usedFallback = startPlayback(model, startFull)
+        lastFallbackUsed = usedFallback
+        if (usedFallback) {
+            // The selected melody disappeared: keep the user informed through
+            // the same foreground notification instead of going silent.
+            runCatching {
+                startForeground(
+                    NotificationHelper.ALARM_NOTIFICATION_ID,
+                    NotificationHelper.alarmNotification(
+                        this,
+                        model,
+                        alarmVolumeMuted,
+                        fullScreen = startFull,
+                        soundFallback = true,
+                    ),
+                )
+            }
+        }
+        return usedFallback
     }
 
     /**
@@ -214,8 +237,21 @@ class AlarmService : Service() {
      * schedule revisions or the sleep history.
      */
     private fun handleAlarmTest(intent: Intent) {
+        if (currentAlarmId > 0L) {
+            // A real alarm owns the playback session; the self-check must not
+            // replace it. It reports the conflict instead of stealing audio.
+            testError = "Будильник уже играет: проверка звука сейчас невозможна."
+            finishTest()
+            return
+        }
         isTestRunning = true
         testStartedAtMs = SystemClock.elapsedRealtime()
+        testPlaybackStarted = false
+        lastFallbackUsed = false
+        lastPlaybackStarted = false
+        lastFocusAcquired = false
+        lastLoudnessApplied = false
+        testError = null
         val testAlarm = Alarm(
             id = -1L,
             hour = intent.getIntExtra("testHour", 7),
@@ -232,34 +268,63 @@ class AlarmService : Service() {
             snoozeMinutes = 10,
             scheduleRevision = 0L,
         )
-        rampTotalMsOverride = intent.getLongExtra("rampMs", 10_000L).takeIf { it > 0 }
-        val fallback = startAlarmSession(
-            testAlarm,
-            startFull = false,
-            ringLimitMs = 10_000L,
-        )
-        lastFallbackUsed = fallback
+        alarm = testAlarm
+        currentAlarmId = -1L
+        startTestCountdown()
     }
 
-    private fun finishTest() {
+    private fun startTestCountdown() {
+        stopTestCountdown()
+        var remaining = 10_000L
+        testCountdownRemainingMs = remaining
+        val countdown = object : Runnable {
+            override fun run() {
+                remaining -= 1_000L
+                if (remaining > 0) {
+                    testCountdownRemainingMs = remaining
+                    testProgressListener?.invoke(remaining)
+                    handler.postDelayed(this, 1_000L)
+                } else {
+                    rampTotalMsOverride = 10_000L
+                    val alarmForSession = testAlarm
+                    if (alarmForSession != null) {
+                        startAlarmSession(alarmForSession, startFull = false, ringLimitMs = 10_000L)
+                    }
+                }
+            }
+        }
+        testCountdown = countdown
+        handler.postDelayed(countdown, 1_000L)
+    }
+
+    private fun stopTestCountdown() {
+        testCountdown?.let { handler.removeCallbacks(it) }
+        testCountdown = null
+    }
+
+    private fun finishTest(error: String? = null) {
         if (!isTestRunning) return
         isTestRunning = false
+        stopTestCountdown()
         val controller = playback
         val finalPhase = controller?.phase
-        testListener?.invoke(
-            AlarmTestResult(
-                startedAtMs = testStartedAtMs,
-                endedAtMs = SystemClock.elapsedRealtime(),
-                started = finalPhase != AlarmPlaybackController.Phase.STOPPED &&
-                    finalPhase != AlarmPlaybackController.Phase.IDLE,
-                fallbackUsed = lastFallbackUsed,
-                playedSoundKey = alarm?.soundKey,
-                playedFallbackSoundKey = if (lastFallbackUsed) alarm?.fallbackSoundKey else null,
-                audioFocusAcquired = lastFocusAcquired,
-                loudnessApplied = lastLoudnessApplied,
-                error = null,
-            ),
+        val startedOk = error == null && testPlaybackStarted &&
+            finalPhase != AlarmPlaybackController.Phase.STOPPED &&
+            finalPhase != AlarmPlaybackController.Phase.IDLE
+        val result = AlarmTestResult(
+            startedAtMs = testStartedAtMs,
+            endedAtMs = SystemClock.elapsedRealtime(),
+            started = startedOk,
+            fallbackUsed = lastFallbackUsed,
+            playedSoundKey = alarm?.soundKey,
+            playedFallbackSoundKey = if (lastFallbackUsed) alarm?.fallbackSoundKey else null,
+            audioFocusAcquired = lastFocusAcquired,
+            loudnessApplied = lastLoudnessApplied,
+            error = error,
         )
+        val listener = testListener
+        testListener = null
+        listener?.invoke(result)
     }
 
     /** Returns true when the requested melody was unavailable and a fallback played. */
@@ -307,6 +372,8 @@ class AlarmService : Service() {
                 ),
             )
             lastPlaybackStarted = true
+            lastLoudnessApplied = opened.enhancer != null
+            if (isTestRunning) testPlaybackStarted = true
             Log.d(
                 "AlarmService",
                 "MediaPlayer started: isPlaying=${created.isPlaying} startFull=$startFull " +
@@ -319,6 +386,11 @@ class AlarmService : Service() {
             playback = null
             player = null
             runCatching { created.release() }
+            lastPlaybackStarted = false
+            if (isTestRunning) {
+                testError = "Не удалось запустить звук проверки: ${e.message ?: "ошибка воспроизведения"}"
+                finishTest()
+            }
         }
         return opened.fallbackUsed
     }
@@ -375,9 +447,9 @@ class AlarmService : Service() {
         }.onFailure { Log.e("AlarmService", "WakeLock acquire failed", it) }
     }
 
-    private fun requestAudioFocus() {
-        if (audioFocusRequest != null) return
-        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+    private fun requestAudioFocus(): Boolean {
+        if (audioFocusRequest != null) return false
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return false
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -394,7 +466,9 @@ class AlarmService : Service() {
         val result = runCatching { am.requestAudioFocus(request) }
             .onFailure { Log.e("AlarmService", "Audio focus request failed", it) }
             .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        lastFocusAcquired = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         Log.d("AlarmService", "Audio focus result=$result")
+        return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
     /**

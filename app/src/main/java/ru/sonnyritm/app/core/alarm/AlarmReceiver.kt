@@ -156,6 +156,7 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra("snoozeMinutes", alarm.snoozeMinutes)
             putExtra("scheduleRevision", alarm.scheduleRevision)
             putExtra("startFull", startFull)
+            putExtra("fallbackSoundKey", alarm.fallbackSoundKey)
             if (rampMs != null) putExtra("rampMs", rampMs)
         }
         try {

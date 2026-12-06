@@ -91,6 +91,7 @@ fun AlarmScreen(
         windowMinutes = 10,
         gradual = true,
         soundKey = state.settings.alarmDefaultSoundKey,
+        fallbackSoundKey = state.settings.alarmDefaultFallbackSoundKey,
         volume = state.settings.alarmDefaultVolume,
         louder = state.settings.alarmDefaultLouder,
     )
