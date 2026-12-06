@@ -17,6 +17,7 @@ import ru.sonnyritm.app.core.permissions.PermissionHelper
 import ru.sonnyritm.app.core.permissions.PermissionState
 import ru.sonnyritm.app.domain.model.Alarm
 import ru.sonnyritm.app.domain.model.AlarmMath
+import ru.sonnyritm.app.domain.model.DaySleepPlan
 import ru.sonnyritm.app.domain.model.HealthAvailability
 import ru.sonnyritm.app.domain.model.HealthImportStatus
 import ru.sonnyritm.app.domain.model.Recommendation
@@ -63,6 +64,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.settingsRepository.settings.collect { settings ->
                 _ui.update { it.copy(settings = settings) }
+                // A changed plan (duration, bedtime override, reminder toggle or
+                // lead time) must re-plan the evening reminder immediately,
+                // never from a stale DataStore snapshot.
+                refreshEveningReminder(settings)
             }
         }
         viewModelScope.launch {
@@ -125,28 +130,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 nextAlarm = next,
             )
         }
-        refreshEveningReminder()
+        refreshEveningReminder(_ui.value.settings)
     }
 
     /**
      * Recalculates the evening reminder from the current sleep plan and the next
-     * enabled alarm. Runs whenever alarms change so a new wake time is reflected
-     * without a restart.
+     * enabled alarm. Runs whenever alarms or settings change so a new wake time
+     * or a new plan is reflected without a restart. The caller passes the
+     * settings snapshot it just observed, so no stale DataStore state is used.
      */
-    private fun refreshEveningReminder() {
+    private fun refreshEveningReminder(settings: UserSettings) {
         val appContext = getApplication<Application>()
-        val settings = _ui.value.settings
-        val bedtime = _ui.value.nextAlarm
-            ?.let { SleepPlanCalculator.bedtime(it, settings.sleepPlanDesiredMinutes, settings.sleepPlanBedtimeMinutes) }
-        if (settings.eveningReminderEnabled && bedtime != null) {
-            val trigger = bedtime.toEpochMilli() - TimeUnit.MINUTES.toMillis(settings.eveningReminderMinutesBeforeSleep.toLong())
-            if (trigger > System.currentTimeMillis()) {
-                SleepReminder.schedule(context = appContext, atEpochMs = trigger)
-            } else {
-                SleepReminder.cancel(context = appContext)
-            }
+        val nextAlarm = _ui.value.nextAlarm
+        val plan = nextAlarm?.let { settings.sleepPlanFor(it) }
+        if (settings.eveningReminderEnabled && nextAlarm != null && plan != null && plan.eveningReminderEnabled) {
+            val bedtime = SleepPlanCalculator.bedtime(nextAlarm, plan.desiredSleepMinutes, plan.bedtimeMinutes)
+            SleepReminder.scheduleTonight(
+                appContext,
+                bedtime.toEpochMilli(),
+                plan.eveningReminderMinutesBeforeSleep,
+            )
         } else {
-            SleepReminder.cancel(context = appContext)
+            SleepReminder.cancel(appContext)
         }
     }
 
@@ -252,8 +257,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-        // Bedtime may shift with the new plan; reschedule the one-shot reminder.
-        refreshEveningReminder()
+        // Bedtime may shift with the new plan; reschedule the one-shot reminder
+        // from the freshly saved values (the settings flow will also fire, but
+        // this keeps the result independent of the DataStore round-trip).
+        refreshEveningReminder(
+            _ui.value.settings.copy(
+                sleepPlanDesiredMinutes = desiredMinutes.coerceIn(240, 600),
+                sleepPlanBedtimeMinutes = bedtimeMinutes?.takeIf { it in 0..1439 },
+                eveningReminderEnabled = eveningReminderEnabled,
+                eveningReminderMinutesBeforeSleep = eveningReminderMinutesBeforeSleep.coerceIn(0, 120),
+            ),
+        )
     }
 
     fun saveSleepPlan(plan: SleepPlan) {
@@ -264,6 +278,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             eveningReminderMinutesBeforeSleep = plan.eveningReminderMinutesBeforeSleep,
         )
     }
+
+    /**
+     * Per-weekday override of the shared plan. Passing an empty [DaySleepPlan]
+     * clears the override so that day inherits the shared plan again (the
+     * v1.4.4/v1.4.5 behaviour). The reminder is re-planned because the bedtime
+     * of the coming evening may have changed.
+     */
+    fun setDaySleepPlan(isoDayOfWeek: Int, plan: DaySleepPlan) {
+        require(isoDayOfWeek in 1..7) { "ISO day of week must be 1..7" }
+        val sanitized = DaySleepPlan(
+            desiredSleepMinutes = plan.desiredSleepMinutes?.coerceIn(240, 600),
+            bedtimeMinutes = plan.bedtimeMinutes?.takeIf { it in 0..1439 },
+            eveningReminderEnabled = plan.eveningReminderEnabled,
+            eveningReminderMinutesBeforeSleep = plan.eveningReminderMinutesBeforeSleep?.coerceIn(0, 120),
+        )
+        val newWeekly = _ui.value.settings.weeklySleepPlan.with(isoDayOfWeek, sanitized)
+        viewModelScope.launch {
+            container.settingsRepository.update { it.copy(weeklySleepPlan = newWeekly) }
+        }
+        refreshEveningReminder(_ui.value.settings.copy(weeklySleepPlan = newWeekly))
+    }
+
+    /** Removes the per-weekday override so the day inherits the shared plan. */
+    fun clearDaySleepPlan(isoDayOfWeek: Int) = setDaySleepPlan(isoDayOfWeek, DaySleepPlan())
 
     fun startManualSleep() {
         viewModelScope.launch {

@@ -4,6 +4,7 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -147,6 +148,101 @@ class SleepDatabaseMigrationTest {
             assertEquals(0.8f, cursor.getFloat(3), 0.0001f)
             assertEquals(0, cursor.getInt(4))
             assertEquals(4, cursor.getInt(5))
+        }
+        migrated.close()
+    }
+
+    @Test
+    fun migrate6To7AddsFallbackSoundKeyAndKeepsEveryOldField() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase(databaseName)
+
+        val old = helper.createDatabase(databaseName, 6)
+        old.execSQL(
+            "INSERT INTO alarms (hour, minute, label, daysMask, soundKey, volume, gradual, windowMinutes, " +
+                "enabled, repeatWeekly, snoozeMinutes, lastTriggered, scheduleRevision, louder) " +
+                "VALUES (6, 45, 'Ранний подъём', 31, 'user:content://media/audio/42', 0.65, 0, 20, 1, 0, 5, 1700000000000, 7, 1)"
+        )
+        old.close()
+
+        val migrated = helper.runMigrationsAndValidate(
+            databaseName,
+            7,
+            true,
+            SleepDatabase.MIGRATION_6_7,
+        )
+        migrated.query(
+            "SELECT hour, minute, label, daysMask, soundKey, volume, gradual, windowMinutes, enabled, " +
+                "repeatWeekly, snoozeMinutes, lastTriggered, scheduleRevision, louder, fallbackSoundKey " +
+                "FROM alarms"
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(6, cursor.getInt(0))
+            assertEquals(45, cursor.getInt(1))
+            assertEquals("Ранний подъём", cursor.getString(2))
+            assertEquals(31, cursor.getInt(3))
+            assertEquals("user:content://media/audio/42", cursor.getString(4))
+            assertEquals(0.65f, cursor.getFloat(5), 0.0001f)
+            assertEquals(0, cursor.getInt(6))
+            assertEquals(20, cursor.getInt(7))
+            assertEquals(1, cursor.getInt(8))
+            assertEquals(0, cursor.getInt(9))
+            assertEquals(5, cursor.getInt(10))
+            assertEquals(1700000000000L, cursor.getLong(11))
+            assertEquals(7, cursor.getInt(12))
+            assertEquals(1, cursor.getInt(13))
+            // A v1.4.4 alarm had no reserve melody: it must default to «Рассвет».
+            assertEquals("dawn_light", cursor.getString(14))
+        }
+        migrated.query("SELECT COUNT(*) FROM alarms").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1, cursor.getInt(0))
+        }
+        migrated.close()
+    }
+
+    @Test
+    fun migrate6To7KeepsMultipleAlarmsAndLeavesOtherTablesAlone() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase(databaseName)
+
+        val old = helper.createDatabase(databaseName, 6)
+        old.execSQL(
+            "INSERT INTO alarms (hour, minute, label, daysMask, soundKey, volume, gradual, windowMinutes, enabled, repeatWeekly, snoozeMinutes, lastTriggered, scheduleRevision, louder) " +
+                "VALUES (7, 0, 'A', 1, 'dawn_light', 0.8, 1, 10, 1, 1, 10, NULL, 0, 0)"
+        )
+        old.execSQL(
+            "INSERT INTO alarms (hour, minute, label, daysMask, soundKey, volume, gradual, windowMinutes, enabled, repeatWeekly, snoozeMinutes, lastTriggered, scheduleRevision, louder) " +
+                "VALUES (8, 30, 'B', 2, 'soft_rain', 0.5, 1, 15, 0, 1, 10, NULL, 2, 1)"
+        )
+        old.execSQL(
+            "INSERT INTO sleep_nights " +
+                "(nightDate, bedTime, wakeTime, lastActivity, inactivityMinutes, estimatedSleepMinutes, " +
+                "awakenings, confidence, source, note, deepSleepMinutes, remSleepMinutes, " +
+                "lightSleepMinutes, manuallyEdited) VALUES " +
+                "('2026-12-03', 1000, 2000, NULL, 300, 280, 1, 'MEDIUM', 'AUTO', 'kept', " +
+                "NULL, NULL, NULL, 0)"
+        )
+        old.close()
+
+        val migrated = helper.runMigrationsAndValidate(
+            databaseName,
+            7,
+            true,
+            SleepDatabase.MIGRATION_6_7,
+        )
+        migrated.query("SELECT label, fallbackSoundKey FROM alarms ORDER BY id").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("A", cursor.getString(0))
+            assertEquals("dawn_light", cursor.getString(1))
+            assertTrue(cursor.moveToNext())
+            assertEquals("B", cursor.getString(0))
+            assertEquals("dawn_light", cursor.getString(1))
+            assertFalse(cursor.moveToNext())
+        }
+        migrated.query("SELECT COUNT(*) FROM sleep_nights WHERE note = 'kept'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1, cursor.getInt(0))
         }
         migrated.close()
     }

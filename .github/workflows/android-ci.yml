@@ -247,6 +247,11 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Full history and tags: the release notes are built from the real
+          # commit range since the previous tag, never from a static text.
+          fetch-depth: 0
+          fetch-tags: true
       - name: Download release APK
         uses: actions/download-artifact@v8
         with:
@@ -311,6 +316,36 @@ jobs:
             echo "::error::Release $GITHUB_REF_NAME already exists. Bump versionCode/versionName and create a new tag."
             exit 1
           fi
+      - name: Build release notes from the actual diff
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "${tag}^" 2>/dev/null || true)
+          {
+            echo "## Sleep Rhythm ${{ needs.build.outputs.versionName }}"
+            echo
+            echo "- **versionName:** \`${{ needs.build.outputs.versionName }}\`"
+            echo "- **versionCode:** \`${{ needs.build.outputs.versionCode }}\`"
+            echo "- **APK:** \`app-release.apk\`"
+            echo "- **APK SHA-256:** \`${{ steps.sha.outputs.sha256 }}\`"
+            echo "- **Certificate SHA-256:** \`${{ steps.cert.outputs.cert_sha256 }}\`"
+            echo
+            echo "### Что нового"
+            echo
+            if [ -n "$prev" ]; then
+              echo "Изменения с $prev по $tag (по истории коммитов):"
+              echo
+              git log --no-merges --pretty='- %s' "$prev..$tag"
+              echo
+              echo "---"
+              echo
+              echo "**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$prev...$tag"
+            else
+              echo "- Первый выпуск."
+            fi
+          } > release-notes.md
+          echo "----- release-notes.md -----"
+          cat release-notes.md
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -319,29 +354,5 @@ jobs:
           files: release-apk/*.apk
           fail_on_unmatched_files: true
           overwrite_files: false
-          generate_release_notes: true
-          body: |
-            ## Sleep Rhythm ${{ needs.build.outputs.versionName }}
-
-            - **versionName:** `${{ needs.build.outputs.versionName }}`
-            - **versionCode:** `${{ needs.build.outputs.versionCode }}`
-            - **APK:** `app-release.apk`
-            - **APK SHA-256:** `${{ steps.sha.outputs.sha256 }}`
-            - **Certificate SHA-256:** `${{ steps.cert.outputs.cert_sha256 }}`
-
-            ### Что нового
-
-            - Приложение по-прежнему локальное: без аккаунта, рекламы и отправки данных на сервер.
-            - Звук будильника теперь выбирается по источнику: **встроенные мелодии приложения**, **системные звуки Android** и **ваша музыка с телефона** (SAF-выбор). Выбор сохраняется, а утраченная мелодия автоматически заменяется встроенной по умолчанию с понятным сообщением.
-            - Для каждого звука есть **прослушивание** (preview) с прежним качеством вывода: тот же `USAGE_ALARM`, та же громкость, тот же режим «Громче»; переключение или остановка останавливает предыдущий звук.
-            - Добавлен режим **«Громче»** (+6 дБ через системный `LoudnessEnhancer`) с жёстким лимитом и без изменений системной громкости.
-            - Для новых будильников задаётся **глобальная мелодия по умолчанию** вместе с громкостью и режимом «Громче»; уже созданные будильники сохраняют свои настройки.
-            - **Smart Wake Up** теперь растёт по реальному монотонному времени и продолжает расти после задержки системы, а не застревает на стартовом уровне.
-            - После телефонного звонка сигнал сам возобновляется по AUDIOFOCUS_GAIN и продолжает с той же громкости.
-            - Запланированное событие всегда использует актуальную revision: правка будильника и переключатель не путаются с автоматическим отключением одноразового будильника, а повторные срабатывания отсекаются атомарно в Room.
-            - Snooze после правки и после автоматического отключения одноразового будильника больше не теряется; старое уведомление отправить snooze не может.
-            - Восстановление резервной копии сериализовано одним мьютексом и постоянным журналом: прерванная операция безопасно откатывается или завершается без частичных данных.
-            - При неудачном восстановлении запуск явно сообщает об этом, блокирует новые записи и предлагает безопасную повторную попытку; будильники при этом пересобираются.
-            - Диагностика честно разделяет расчёт приложения, наличие PendingIntent-токена и системное событие, которое нельзя проверить публичным API; на Android 14+ используется NotificationManager.canUseFullScreenIntent().
-
-            ---
+          generate_release_notes: false
+          body_path: release-notes.md

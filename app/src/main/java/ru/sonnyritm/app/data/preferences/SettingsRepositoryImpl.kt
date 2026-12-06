@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import ru.sonnyritm.app.domain.model.UserSettings
+import ru.sonnyritm.app.domain.model.WeeklySleepPlan
 import ru.sonnyritm.app.domain.repository.SettingsRepository
 
 val Context.sleepRhythmDataStore by preferencesDataStore(name = "sleep_rhythm_settings")
@@ -33,6 +34,7 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
         val sleepPlanBedtime = intPreferencesKey("sleep_plan_bedtime_minutes")
         val eveningReminderEnabled = booleanPreferencesKey("evening_reminder_enabled")
         val eveningReminderMinutesBeforeSleep = intPreferencesKey("evening_reminder_minutes_before_sleep")
+        val weeklySleepPlan = stringPreferencesKey("weekly_sleep_plan")
     }
 
     override val settings: Flow<UserSettings> = context.sleepRhythmDataStore.data.map { p ->
@@ -53,6 +55,8 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             sleepPlanBedtimeMinutes = p[Keys.sleepPlanBedtime],
             eveningReminderEnabled = p[Keys.eveningReminderEnabled] ?: false,
             eveningReminderMinutesBeforeSleep = p[Keys.eveningReminderMinutesBeforeSleep] ?: 10,
+            // Missing key (v1.4.4/v1.4.5 install) → empty plan → every day inherits the shared plan.
+            weeklySleepPlan = WeeklySleepPlan.decode(p[Keys.weeklySleepPlan]),
         )
     }
 
@@ -75,6 +79,7 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
                 sleepPlanBedtimeMinutes = p[Keys.sleepPlanBedtime],
                 eveningReminderEnabled = p[Keys.eveningReminderEnabled] ?: false,
                 eveningReminderMinutesBeforeSleep = p[Keys.eveningReminderMinutesBeforeSleep] ?: 10,
+                weeklySleepPlan = WeeklySleepPlan.decode(p[Keys.weeklySleepPlan]),
             )
             val new = transform(old)
             p[Keys.onboarding] = new.onboardingComplete
@@ -89,9 +94,12 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             p[Keys.alarmDefaultLouder] = new.alarmDefaultLouder
             p[Keys.alarmDefaultFallbackSound] = new.alarmDefaultFallbackSoundKey
             p[Keys.sleepPlanDesired] = new.sleepPlanDesiredMinutes
-            new.sleepPlanBedtimeMinutes?.let { p[Keys.sleepPlanBedtime] = it }
+            // A cleared manual bedtime must really disappear, otherwise it can never be unset.
+            new.sleepPlanBedtimeMinutes?.let { p[Keys.sleepPlanBedtime] = it } ?: p.remove(Keys.sleepPlanBedtime)
             p[Keys.eveningReminderEnabled] = new.eveningReminderEnabled
             p[Keys.eveningReminderMinutesBeforeSleep] = new.eveningReminderMinutesBeforeSleep
+            val encodedPlan = new.weeklySleepPlan.encode()
+            if (encodedPlan.isEmpty()) p.remove(Keys.weeklySleepPlan) else p[Keys.weeklySleepPlan] = encodedPlan
             if (new.manualSleepStartedAt == null) p.remove(Keys.manualStart) else p[Keys.manualStart] = new.manualSleepStartedAt
         }
     }

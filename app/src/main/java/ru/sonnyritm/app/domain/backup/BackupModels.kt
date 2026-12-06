@@ -78,6 +78,14 @@ data class BackupSettings(
     val alarmDefaultVolume: Float = 0.9f,
     val alarmDefaultLouder: Boolean = false,
     val alarmDefaultFallbackSoundKey: String = "dawn_light",
+    // Sleep plan (v1.4.4+). Old backups without these fields fall back to the
+    // same safe defaults as a fresh install: 8 h, no manual bedtime, reminder off.
+    val sleepPlanDesiredMinutes: Int = 480,
+    val sleepPlanBedtimeMinutes: Int? = null,
+    val eveningReminderEnabled: Boolean = false,
+    val eveningReminderMinutesBeforeSleep: Int = 10,
+    /** Per-weekday overrides in the compact [WeeklySleepPlan.encode] form. */
+    val weeklySleepPlan: String = "",
     // `UserSettings.manualSleepStartedAt` is intentionally not backed up: it is
     // a transient "sleep started" marker. Restoring an old value could create
     // an implausibly long manual sleep, so the current value is left untouched.

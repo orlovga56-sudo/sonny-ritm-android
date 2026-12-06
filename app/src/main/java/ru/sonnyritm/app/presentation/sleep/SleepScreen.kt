@@ -1,6 +1,7 @@
 package ru.sonnyritm.app.presentation.sleep
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -64,6 +67,7 @@ import ru.sonnyritm.app.core.design.formatDate
 import ru.sonnyritm.app.core.design.formatMinutes
 import ru.sonnyritm.app.domain.usecase.SleepEditCalculator
 import ru.sonnyritm.app.domain.usecase.SleepEditResult
+import ru.sonnyritm.app.domain.model.DaySleepPlan
 import ru.sonnyritm.app.domain.model.SleepPlan
 import ru.sonnyritm.app.domain.model.SleepPlanCalculator
 import ru.sonnyritm.app.domain.model.UserSettings
@@ -78,6 +82,7 @@ private fun SleepPlanCard(
     settings: UserSettings,
     nextAlarm: Instant?,
     onSave: (SleepPlan) -> Unit,
+    onSaveDay: (Int, DaySleepPlan) -> Unit,
 ) {
     var desiredMinutes by remember(settings.sleepPlanDesiredMinutes) {
         mutableStateOf(settings.sleepPlanDesiredMinutes.coerceIn(240, 600))
@@ -174,6 +179,172 @@ private fun SleepPlanCard(
             ),
         )
     }
+    WeeklyPlanSection(settings = settings, onSaveDay = onSaveDay)
+}
+
+private fun weekdayName(isoDayOfWeek: Int): String = when (isoDayOfWeek) {
+    1 -> "Понедельник"
+    2 -> "Вторник"
+    3 -> "Среда"
+    4 -> "Четверг"
+    5 -> "Пятница"
+    6 -> "Суббота"
+    7 -> "Воскресенье"
+    else -> ""
+}
+
+private fun describePlan(plan: SleepPlan): String {
+    val duration = "${plan.desiredSleepMinutes / 60} ч" +
+        (plan.desiredSleepMinutes % 60).takeIf { it > 0 }?.let { " $it мин" }.orEmpty()
+    val bedtime = plan.bedtimeMinutes?.let { " · отбой ${SleepPlanCalculator.formatClock(it * 60_000L)}" }.orEmpty()
+    val reminder = if (plan.eveningReminderEnabled) " · напоминание" else ""
+    return duration + bedtime + reminder
+}
+
+/**
+ * Per-weekday overrides of the shared plan. A day without its own plan simply
+ * inherits the shared values, so users who never open this section keep the
+ * v1.4.4/v1.4.5 behaviour.
+ */
+@Composable
+private fun WeeklyPlanSection(
+    settings: UserSettings,
+    onSaveDay: (Int, DaySleepPlan) -> Unit,
+) {
+    var expandedDay by remember { mutableStateOf<Int?>(null) }
+    Spacer(Modifier.height(16.dp))
+    Text("По дням недели", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "Общий план действует для каждого вечера. При необходимости задайте отдельный план для конкретного дня — например, более поздний отбой в пятницу.",
+        style = MaterialTheme.typography.bodySmall,
+        color = TextSecondary,
+    )
+    Spacer(Modifier.height(4.dp))
+    (1..7).forEach { day ->
+        val override = settings.weeklySleepPlan.forDay(day)
+        val effective = override.resolve(settings.sharedSleepPlan)
+        val expanded = expandedDay == day
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { expandedDay = if (expanded) null else day }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(weekdayName(day), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                Text(
+                    (if (override.isEmpty) "как общий план · " else "свой план · ") + describePlan(effective),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (override.isEmpty) TextSecondary else Sky,
+                )
+            }
+            Icon(
+                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = TextSecondary,
+            )
+        }
+        if (expanded) {
+            DayPlanEditor(
+                shared = settings.sharedSleepPlan,
+                override = override,
+                onSave = { onSaveDay(day, it) },
+                onClear = { onSaveDay(day, DaySleepPlan()) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DayPlanEditor(
+    shared: SleepPlan,
+    override: DaySleepPlan,
+    onSave: (DaySleepPlan) -> Unit,
+    onClear: () -> Unit,
+) {
+    var ownPlan by remember(override) { mutableStateOf(!override.isEmpty) }
+    var desiredMinutes by remember(override) {
+        mutableStateOf((override.desiredSleepMinutes ?: shared.desiredSleepMinutes).coerceIn(240, 600))
+    }
+    var bedtimeOverride by remember(override) { mutableStateOf(override.bedtimeMinutes) }
+    var bedtimeInput by remember(override) {
+        mutableStateOf(override.bedtimeMinutes?.let { SleepPlanCalculator.formatClock(it * 60_000L) } ?: "")
+    }
+    var reminderEnabled by remember(override) {
+        mutableStateOf(override.eveningReminderEnabled ?: shared.eveningReminderEnabled)
+    }
+    var reminderMinutes by remember(override) {
+        mutableStateOf(override.eveningReminderMinutesBeforeSleep ?: shared.eveningReminderMinutesBeforeSleep)
+    }
+
+    Column(Modifier.padding(start = 4.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Свой план для этого дня", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            Switch(checked = ownPlan, onCheckedChange = { ownPlan = it })
+        }
+        if (!ownPlan) {
+            Text(
+                "День использует общий план. Выключение переключателя и сохранение вернёт общие значения.",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
+            if (!override.isEmpty) {
+                Spacer(Modifier.height(8.dp))
+                SecondaryButton("Вернуть общий план", Modifier.fillMaxWidth(), onClick = onClear)
+            }
+            return@Column
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Желаемая продолжительность сна", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+        Slider(
+            value = desiredMinutes / 60f,
+            onValueChange = { desiredMinutes = (it * 60f).toInt().coerceIn(240, 600) },
+            valueRange = 4f..10f,
+        )
+        Text(
+            "≈ ${desiredMinutes / 60} ч ${desiredMinutes % 60} мин",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextPrimary,
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = bedtimeInput,
+            onValueChange = { text ->
+                bedtimeInput = text
+                bedtimeOverride = parseBedtime(text)
+            },
+            label = { Text("Собственное время отбоя (ЧЧ:ММ, пусто — как в общем плане)") },
+            singleLine = true,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Напоминание перед сном", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            Switch(checked = reminderEnabled, onCheckedChange = { reminderEnabled = it })
+        }
+        if (reminderEnabled) {
+            OutlinedTextField(
+                value = reminderMinutes.toString(),
+                onValueChange = { reminderMinutes = it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 },
+                label = { Text("За сколько минут до сна напоминание") },
+                singleLine = true,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        PrimaryButton("Сохранить день", Modifier.fillMaxWidth()) {
+            // Fields equal to the shared plan are stored as "inherit" so the
+            // day really follows the shared value if it changes later.
+            onSave(
+                DaySleepPlan(
+                    desiredSleepMinutes = desiredMinutes.takeIf { it != shared.desiredSleepMinutes },
+                    bedtimeMinutes = bedtimeOverride?.takeIf { it != shared.bedtimeMinutes },
+                    eveningReminderEnabled = reminderEnabled.takeIf { it != shared.eveningReminderEnabled },
+                    eveningReminderMinutesBeforeSleep = reminderMinutes.takeIf { it != shared.eveningReminderMinutesBeforeSleep },
+                ),
+            )
+        }
+    }
 }
 
 private fun parseBedtime(raw: String): Int? {
@@ -196,6 +367,7 @@ fun SleepScreen(
     onHistory: () -> Unit,
     onPermissions: () -> Unit,
     onSaveSleepPlan: (SleepPlan) -> Unit,
+    onSaveDaySleepPlan: (Int, DaySleepPlan) -> Unit,
 ) {
     var editNight by remember { mutableStateOf(false) }
     val night = state.lastNight
@@ -304,6 +476,7 @@ fun SleepScreen(
                     settings = state.settings,
                     nextAlarm = state.nextAlarm,
                     onSave = onSaveSleepPlan,
+                    onSaveDay = onSaveDaySleepPlan,
                 )
             }
 

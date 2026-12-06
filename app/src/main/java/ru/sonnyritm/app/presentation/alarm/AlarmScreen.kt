@@ -259,6 +259,7 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
     var window by remember { mutableStateOf(initial.windowMinutes) }
     var testMode by remember { mutableStateOf(false) }
     var isTesting by remember { mutableStateOf(false) }
+    var testCountdown by remember { mutableStateOf(10_000L) }
     var testResult by remember { mutableStateOf<AlarmService.AlarmTestResult?>(null) }
     var repeat by remember { mutableStateOf(initial.repeatWeekly) }
     var snooze by remember { mutableStateOf(initial.snoozeMinutes) }
@@ -352,9 +353,14 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                     }
                     SecondaryButton("Запустить проверку", Modifier.fillMaxWidth()) {
                         isTesting = true
+                        testCountdown = 10_000L
+                        testResult = null
                         AlarmService.testListener = { result ->
                             testResult = result
                             isTesting = false
+                        }
+                        AlarmService.testProgressListener = { remaining ->
+                            testCountdown = remaining
                         }
                         context.startService(
                             Intent(context, AlarmService::class.java).apply {
@@ -371,10 +377,18 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                     }
                 }
                 if (isTesting) {
+                    Text(
+                        "Проверка запустится через ${testCountdown / 1000} с",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
                     TextButton(onClick = {
                         AlarmService.testListener = null
-                        context.stopService(
-                            Intent(context, AlarmService::class.java).apply { action = AlarmService.ACTION_STOP },
+                        AlarmService.testProgressListener = null
+                        context.startService(
+                            Intent(context, AlarmService::class.java).apply {
+                                action = AlarmService.ACTION_CANCEL_TEST
+                            },
                         )
                     }) {
                         Text("Отменить проверку")

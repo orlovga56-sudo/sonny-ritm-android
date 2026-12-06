@@ -2,6 +2,7 @@ package ru.sonnyritm.app.domain.model
 
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.ZoneId
 import java.time.LocalDate
 
 enum class SleepSource { AUTO, MANUAL, HEALTH_CONNECT }
@@ -132,7 +133,17 @@ data class UserSettings(
     val sleepPlanBedtimeMinutes: Int? = null,
     val eveningReminderEnabled: Boolean = false,
     val eveningReminderMinutesBeforeSleep: Int = 10,
-)
+    /** Per-weekday overrides; a day absent here inherits the shared plan above. */
+    val weeklySleepPlan: WeeklySleepPlan = WeeklySleepPlan(),
+) {
+    /** Shared plan as a [SleepPlan] value object. */
+    val sharedSleepPlan: SleepPlan
+        get() = SleepPlan(sleepPlanDesiredMinutes, sleepPlanBedtimeMinutes, eveningReminderEnabled, eveningReminderMinutesBeforeSleep)
+
+    /** Effective plan for the evening before [wakeTime]. */
+    fun sleepPlanFor(wakeTime: Instant, zone: ZoneId = ZoneId.systemDefault()): SleepPlan =
+        SleepPlanCalculator.planForWake(wakeTime, weeklySleepPlan, sharedSleepPlan, zone)
+}
 
 enum class HealthAvailability { AVAILABLE, UPDATE_REQUIRED, NOT_INSTALLED, ERROR }
 

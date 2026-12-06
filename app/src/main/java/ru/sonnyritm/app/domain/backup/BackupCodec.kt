@@ -111,6 +111,12 @@ object BackupCodec {
         if (file.settings.alarmDefaultVolume !in 0f..1f) return "Некорректная громкость будильника по умолчанию."
         if (file.settings.alarmDefaultSoundKey.length > 4_096) return "Слишком длинная мелодия по умолчанию."
         if (file.settings.alarmDefaultFallbackSoundKey.length > 4_096) return "Слишком длинная резервная мелодия по умолчанию."
+        if (file.settings.sleepPlanDesiredMinutes !in 240..600) return "Некорректная желаемая продолжительность сна."
+        file.settings.sleepPlanBedtimeMinutes?.let {
+            if (it !in 0..1439) return "Некорректное ручное время отхода ко сну."
+        }
+        if (file.settings.eveningReminderMinutesBeforeSleep !in 0..120) return "Некорректное время вечернего напоминания."
+        if (file.settings.weeklySleepPlan.length > 2_000) return "Слишком длинное расписание сна по дням недели."
         return null
     }
 }

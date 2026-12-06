@@ -30,6 +30,7 @@ import ru.sonnyritm.app.domain.model.SleepInterval
 import ru.sonnyritm.app.domain.model.SleepNight
 import ru.sonnyritm.app.domain.model.SleepSource
 import ru.sonnyritm.app.domain.model.UserSettings
+import ru.sonnyritm.app.domain.model.WeeklySleepPlan
 import ru.sonnyritm.app.domain.model.Wellbeing
 import ru.sonnyritm.app.domain.repository.SettingsRepository
 import java.nio.charset.StandardCharsets
@@ -434,6 +435,11 @@ private fun UserSettings.toBackup() = BackupSettings(
     alarmDefaultVolume = alarmDefaultVolume,
     alarmDefaultLouder = alarmDefaultLouder,
     alarmDefaultFallbackSoundKey = alarmDefaultFallbackSoundKey,
+    sleepPlanDesiredMinutes = sleepPlanDesiredMinutes,
+    sleepPlanBedtimeMinutes = sleepPlanBedtimeMinutes,
+    eveningReminderEnabled = eveningReminderEnabled,
+    eveningReminderMinutesBeforeSleep = eveningReminderMinutesBeforeSleep,
+    weeklySleepPlan = weeklySleepPlan.encode(),
 )
 
 private fun BackupSettings.toDomain() = UserSettings(
@@ -448,4 +454,9 @@ private fun BackupSettings.toDomain() = UserSettings(
     alarmDefaultVolume = alarmDefaultVolume,
     alarmDefaultLouder = alarmDefaultLouder,
     alarmDefaultFallbackSoundKey = alarmDefaultFallbackSoundKey,
+    sleepPlanDesiredMinutes = sleepPlanDesiredMinutes.coerceIn(240, 600),
+    sleepPlanBedtimeMinutes = sleepPlanBedtimeMinutes?.takeIf { it in 0..1439 },
+    eveningReminderEnabled = eveningReminderEnabled,
+    eveningReminderMinutesBeforeSleep = eveningReminderMinutesBeforeSleep.coerceIn(0, 120),
+    weeklySleepPlan = WeeklySleepPlan.decode(weeklySleepPlan),
 )

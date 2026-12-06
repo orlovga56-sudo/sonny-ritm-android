@@ -3,6 +3,8 @@ package ru.sonnyritm.app.domain.backup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.sonnyritm.app.domain.model.DaySleepPlan
+import ru.sonnyritm.app.domain.model.WeeklySleepPlan
 import java.time.Instant
 
 class BackupCodecTest {
@@ -211,5 +213,113 @@ class BackupCodecTest {
         val withExtra = text.dropLast(1) + ",\"futureField\": {\"x\": 1}}"
         val result = BackupCodec.decode(withExtra)
         assertTrue(result is BackupDecodeResult.Success)
+    }
+
+    @Test
+    fun `sleep plan settings survive a backup round trip`() {
+        val source = validFile().copy(
+            settings = BackupSettings(
+                displayName = "Тест",
+                sleepPlanDesiredMinutes = 450,
+                sleepPlanBedtimeMinutes = 23 * 60,
+                eveningReminderEnabled = true,
+                eveningReminderMinutesBeforeSleep = 45,
+                alarmDefaultFallbackSoundKey = "soft_rain",
+            ),
+        )
+        val result = BackupCodec.decode(BackupCodec.encode(source))
+        assertTrue(result is BackupDecodeResult.Success)
+        val restored = (result as BackupDecodeResult.Success).file.settings
+        assertEquals(450, restored.sleepPlanDesiredMinutes)
+        assertEquals(23 * 60, restored.sleepPlanBedtimeMinutes)
+        assertTrue(restored.eveningReminderEnabled)
+        assertEquals(45, restored.eveningReminderMinutesBeforeSleep)
+        assertEquals("soft_rain", restored.alarmDefaultFallbackSoundKey)
+    }
+
+    @Test
+    fun `a manual bedtime of midnight is preserved and not confused with absent`() {
+        val source = validFile().copy(
+            settings = BackupSettings(sleepPlanBedtimeMinutes = 0),
+        )
+        val result = BackupCodec.decode(BackupCodec.encode(source))
+        assertTrue(result is BackupDecodeResult.Success)
+        assertEquals(0, (result as BackupDecodeResult.Success).file.settings.sleepPlanBedtimeMinutes)
+    }
+
+    @Test
+    fun `old backups without sleep plan fields use safe defaults`() {
+        // A v1.4.3 file: no sleep plan, no evening reminder, no reserve melody.
+        val legacyJson = """
+            {"format":"${BackupCodec.FORMAT}","version":1,"exportedAt":1,"appVersion":"1.4.3",
+             "nights":[],"alarms":[{"hour":7,"minute":30}],
+             "wellbeing":[],
+             "settings":{"displayName":"Старый","sleepLatencyMinutes":15,
+                         "alarmDefaultSoundKey":"dawn_light","alarmDefaultVolume":0.9}}
+        """.trimIndent()
+        val result = BackupCodec.decode(legacyJson)
+        assertTrue(result is BackupDecodeResult.Success)
+        val settings = (result as BackupDecodeResult.Success).file.settings
+        assertEquals(480, settings.sleepPlanDesiredMinutes)
+        assertEquals(null, settings.sleepPlanBedtimeMinutes)
+        assertTrue(!settings.eveningReminderEnabled)
+        assertEquals(10, settings.eveningReminderMinutesBeforeSleep)
+        assertEquals("dawn_light", settings.alarmDefaultFallbackSoundKey)
+    }
+
+    @Test
+    fun `invalid sleep plan values are rejected`() {
+        assertTrue(
+            decodeError(validFile().copy(settings = BackupSettings(sleepPlanDesiredMinutes = 60))).contains("продолжительность")
+        )
+        assertTrue(
+            decodeError(validFile().copy(settings = BackupSettings(sleepPlanDesiredMinutes = 900))).contains("продолжительность")
+        )
+        assertTrue(
+            decodeError(validFile().copy(settings = BackupSettings(sleepPlanBedtimeMinutes = 1500))).contains("отхода")
+        )
+        assertTrue(
+            decodeError(validFile().copy(settings = BackupSettings(sleepPlanBedtimeMinutes = -1))).contains("отхода")
+        )
+        assertTrue(
+            decodeError(validFile().copy(settings = BackupSettings(eveningReminderMinutesBeforeSleep = 500))).contains("напоминания")
+        )
+    }
+
+    @Test
+    fun `per weekday sleep plan survives a backup round trip`() {
+        val weekly = WeeklySleepPlan(
+            mapOf(
+                5 to DaySleepPlan(bedtimeMinutes = 1439, eveningReminderEnabled = false),
+                7 to DaySleepPlan(desiredSleepMinutes = 540, eveningReminderMinutesBeforeSleep = 0),
+            ),
+        )
+        val source = validFile().copy(settings = BackupSettings(weeklySleepPlan = weekly.encode()))
+        val result = BackupCodec.decode(BackupCodec.encode(source))
+        assertTrue(result is BackupDecodeResult.Success)
+        val restored = WeeklySleepPlan.decode((result as BackupDecodeResult.Success).file.settings.weeklySleepPlan)
+        assertEquals(weekly, restored)
+    }
+
+    @Test
+    fun `an old backup without a weekly plan restores to the shared plan for every day`() {
+        val legacyJson = """
+            {"format":"${BackupCodec.FORMAT}","version":2,"exportedAt":1,"appVersion":"1.4.5",
+             "nights":[],"alarms":[],"wellbeing":[],
+             "settings":{"sleepPlanDesiredMinutes":450,"sleepPlanBedtimeMinutes":1380,
+                         "eveningReminderEnabled":true,"eveningReminderMinutesBeforeSleep":20}}
+        """.trimIndent()
+        val result = BackupCodec.decode(legacyJson)
+        assertTrue(result is BackupDecodeResult.Success)
+        val settings = (result as BackupDecodeResult.Success).file.settings
+        assertEquals("", settings.weeklySleepPlan)
+        val weekly = WeeklySleepPlan.decode(settings.weeklySleepPlan)
+        assertTrue(weekly.days.isEmpty())
+    }
+
+    @Test
+    fun `an oversized weekly plan payload is rejected`() {
+        val huge = "1:480:::|".repeat(400)
+        assertTrue(decodeError(validFile().copy(settings = BackupSettings(weeklySleepPlan = huge))).contains("дням недели"))
     }
 }

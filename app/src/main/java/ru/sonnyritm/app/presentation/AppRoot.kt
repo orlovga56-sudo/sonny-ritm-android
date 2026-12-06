@@ -175,6 +175,7 @@ fun AppRoot(viewModel: MainViewModel, state: AppUiState) {
                     onHistory = { nav.navigate(Routes.HISTORY) },
                     onPermissions = { nav.navigate(Routes.PERMISSIONS) },
                     onSaveSleepPlan = viewModel::saveSleepPlan,
+                    onSaveDaySleepPlan = viewModel::setDaySleepPlan,
                 )
             }
             composable(Routes.ALARM) {

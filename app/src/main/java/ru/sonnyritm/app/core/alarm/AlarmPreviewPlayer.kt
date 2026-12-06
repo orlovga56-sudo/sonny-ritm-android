@@ -24,6 +24,11 @@ sealed interface PreviewResult {
  * same [AlarmAudioFactory] as the real alarm: USAGE_ALARM output, the same
  * user volume and the same optional LoudnessEnhancer.
  *
+ * Audio focus is requested *before* the player starts: without a granted focus
+ * nothing is played and the caller gets [PreviewResult.Failed]. A transient
+ * loss pauses the player, a gain resumes it, a permanent loss stops the
+ * session. Every stop path releases the focus, the player and the enhancer.
+ *
  * @param startFrom optional starting level for a test ramp (e.g. 0.05 for a
  *   quiet start). Defaults to 0.05f so a test always starts from the quietest
  *   level and grows to the requested volume.
@@ -39,6 +44,9 @@ class AlarmPreviewPlayer(
     private var onStopped: (() -> Unit)? = null
     private var rampStep: Runnable? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+    /** Bumped on every stop so late focus callbacks of an old session are ignored. */
+    private var sessionToken = 0
+    private var pausedByFocusLoss = false
     @Volatile var loudnessApplied: Boolean = true
 
     var playingKey: String? = null
@@ -68,10 +76,19 @@ class AlarmPreviewPlayer(
         rampMs: Long = 0L,
         autoStopMs: Long = maxPreviewMs,
     ): PreviewResult {
+        // Switching melodies: release the previous focus *before* asking for a new one.
         stopInternal(notify = false)
+        // Focus first: nothing may play without a granted focus.
+        if (!requestFocus()) {
+            Log.w("AlarmPreviewPlayer", "Audio focus was not granted for preview of ${ref.storageValue}")
+            return PreviewResult.Failed(
+                "Не удалось получить аудиофокус: сейчас играет другое приложение. Остановите его и повторите.",
+            )
+        }
         val opened = runCatching { AlarmAudioFactory.open(context, ref, louder) }
             .getOrElse { error ->
                 Log.w("AlarmPreviewPlayer", "Preview failed for ${ref.storageValue}", error)
+                abandonFocus()
                 return PreviewResult.Failed(
                     "Не удалось воспроизвести мелодию. Файл удалён, перемещён или доступ к нему потерян — выберите другую мелодию.",
                 )
@@ -106,11 +123,8 @@ class AlarmPreviewPlayer(
             audio = opened
             this.onStopped = onStopped
             playingKey = ref.storageValue
+            pausedByFocusLoss = false
             handler.postDelayed(autoStop, if (rampMs > 0) rampMs else autoStopMs)
-            val acquired = requestFocus()
-            if (!acquired) {
-                Log.w("AlarmPreviewPlayer", "Audio focus was not granted for preview of ${ref.storageValue}")
-            }
             if (opened.fallbackUsed) {
                 PreviewResult.StartedWithFallback(
                     "Выбранная мелодия недоступна, играет встроенная «Рассвет». Выберите другой звук.",
@@ -121,6 +135,7 @@ class AlarmPreviewPlayer(
         } catch (error: Exception) {
             Log.w("AlarmPreviewPlayer", "Preview start failed for ${ref.storageValue}", error)
             opened.release()
+            abandonFocus()
             PreviewResult.Failed("Не удалось запустить воспроизведение. Попробуйте другую мелодию.")
         }
     }
@@ -128,10 +143,6 @@ class AlarmPreviewPlayer(
     fun stop() = stopAndNotify()
 
     fun release() {
-        handler.removeCallbacks(autoStop)
-        rampStep?.let { handler.removeCallbacks(it) }
-        rampStep = null
-        abandonFocus()
         stopInternal(notify = false)
         onStopped = null
     }
@@ -143,12 +154,15 @@ class AlarmPreviewPlayer(
     }
 
     private fun stopInternal(notify: Boolean) {
+        sessionToken++
         handler.removeCallbacks(autoStop)
         rampStep?.let { handler.removeCallbacks(it) }
         rampStep = null
         val previous = audio
         audio = null
         playingKey = null
+        pausedByFocusLoss = false
+        abandonFocus()
         if (notify) onStopped?.invoke()
         previous?.let {
             runCatching { if (it.player.isPlaying) it.player.pause() }
@@ -167,6 +181,7 @@ class AlarmPreviewPlayer(
 
     private fun requestFocus(): Boolean {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val token = sessionToken
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -175,14 +190,34 @@ class AlarmPreviewPlayer(
             .setAudioAttributes(attrs)
             .setWillPauseWhenDucked(false)
             .setOnAudioFocusChangeListener { change ->
-                if (change == AudioManager.AUDIOFOCUS_LOSS) {
-                    Log.w("AlarmPreviewPlayer", "Audio focus lost during preview; stopping preview")
-                    stopAndNotify()
-                }
+                // Late callbacks of an already stopped session must be ignored.
+                if (token != sessionToken) return@setOnAudioFocusChangeListener
+                handler.post { handleFocusChange(change) }
             }
             .build()
         val result = runCatching { am.requestAudioFocus(request) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
         audioFocusRequest = if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) request else null
         return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    private fun handleFocusChange(change: Int) {
+        val current = audio ?: return
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                Log.w("AlarmPreviewPlayer", "Audio focus lost during preview; stopping preview")
+                stopAndNotify()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // Pause but keep the session: a later GAIN resumes it.
+                runCatching { if (current.player.isPlaying) current.player.pause() }
+                pausedByFocusLoss = true
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (pausedByFocusLoss) {
+                    pausedByFocusLoss = false
+                    runCatching { current.player.start() }
+                }
+            }
+        }
     }
 }
