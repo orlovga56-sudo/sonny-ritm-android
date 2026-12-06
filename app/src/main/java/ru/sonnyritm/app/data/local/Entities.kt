@@ -70,6 +70,7 @@ data class AlarmEntity(
     val daysMask: Int,
     val soundKey: String,
     val volume: Float,
+    @ColumnInfo(defaultValue = "0") val louder: Boolean = false,
     val gradual: Boolean,
     val windowMinutes: Int,
     val enabled: Boolean,

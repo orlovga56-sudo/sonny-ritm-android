@@ -57,6 +57,15 @@ app/src/main/java/ru/sonnyritm/app
   останавливается через 15 минут.
 - Звук: `USAGE_ALARM`, `AudioFocusRequest`, пауза/возобновление при временной
   потере фокуса, остановка при постоянной. Ресурсы `MediaPlayer` освобождаются.
+- Звук будильника: ссылка на мелодию хранится в `AlarmEntity.soundKey` как единая
+  строка (`dawn_light` — legacy встроенная, `app:<key>`, `system:<uri>`,
+  `user:<uri>`). Все источники идут через общий `AlarmAudioFactory` (тот же
+  `USAGE_ALARM`, тот же `MediaPlayer` без лишнего prepare), fallback на встроенную
+  мелодию по умолчанию при недоступности, опциональный `LoudnessEnhancer` с
+  ограничением +6 дБ (`LoudnessPolicy`). Превью использует тот же factory.
+- Громкость: правая часть volume — отношение пользователя к целевой громкости
+  сигнала; режим «Громче» — фиксированное усиление в `LoudnessPolicy`. Системная
+  громкость потоков `STREAM_ALARM` приложение не меняет само.
 - Reboot/time-change/date-change: `BootReceiver` / `TimeChangeReceiver`.
 - Выдача разрешения на точные будильники: `ExactAlarmPermissionReceiver`
   пересобирает расписание.

@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WellbeingEntity::class,
         BackupRestoreJournalEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class SleepDatabase : RoomDatabase() {
@@ -106,6 +106,16 @@ abstract class SleepDatabase : RoomDatabase() {
             }
         }
 
-        val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        /**
+         * The per-alarm loudness switch is additive. Existing alarms keep their
+         * volume and melody and start with the safe non-enhanced mode.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `alarms` ADD COLUMN `louder` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
     }
 }

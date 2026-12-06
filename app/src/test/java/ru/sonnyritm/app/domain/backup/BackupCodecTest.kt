@@ -105,6 +105,67 @@ class BackupCodecTest {
     }
 
     @Test
+    fun `alarm melody volume and louder mode survive a round trip`() {
+        val source = validFile().copy(
+            alarms = listOf(
+                BackupAlarm(
+                    hour = 6,
+                    minute = 45,
+                    soundKey = "user:content://media/external/audio/media/123",
+                    volume = 1f,
+                    louder = true,
+                )
+            ),
+            settings = BackupSettings(
+                alarmDefaultSoundKey = "system:content://settings/system/alarm_alert",
+                alarmDefaultVolume = 0.75f,
+                alarmDefaultLouder = true,
+            ),
+        )
+        val result = BackupCodec.decode(BackupCodec.encode(source))
+        assertTrue(result is BackupDecodeResult.Success)
+        val restored = (result as BackupDecodeResult.Success).file
+        val alarm = restored.alarms.single()
+        assertEquals("user:content://media/external/audio/media/123", alarm.soundKey)
+        assertEquals(1f, alarm.volume, 0.0001f)
+        assertTrue(alarm.louder)
+        assertTrue(restored.settings.alarmDefaultLouder)
+        assertEquals(0.75f, restored.settings.alarmDefaultVolume, 0.0001f)
+    }
+
+    @Test
+    fun `version one backups without the new fields remain importable`() {
+        val old = validFile().copy(version = 1)
+        val result = BackupCodec.decode(BackupCodec.encode(old))
+        assertTrue(result is BackupDecodeResult.Success)
+        val file = (result as BackupDecodeResult.Success).file
+        assertTrue(!file.alarms.single().louder)
+        assertEquals(0.9f, file.settings.alarmDefaultVolume, 0.0001f)
+    }
+
+    @Test
+    fun `long user file uri is accepted but absurd sound values are rejected`() {
+        val longUri = "user:content://media/external/audio/" + "a".repeat(300)
+        val result = BackupCodec.decode(
+            BackupCodec.encode(
+                validFile().copy(alarms = listOf(BackupAlarm(hour = 7, minute = 0, soundKey = longUri)))
+            )
+        )
+        assertTrue(result is BackupDecodeResult.Success)
+        val tooLong = validFile().copy(
+            alarms = listOf(BackupAlarm(hour = 7, minute = 0, soundKey = "user:" + "a".repeat(5_000)))
+        )
+        assertTrue(decodeError(tooLong).contains("длинное"))
+    }
+
+    @Test
+    fun `invalid default melody volume is rejected`() {
+        assertTrue(
+            decodeError(validFile().copy(settings = BackupSettings(alarmDefaultVolume = 2f))).isNotBlank()
+        )
+    }
+
+    @Test
     fun `unknown fields are ignored for forward compatibility`() {
         val text = BackupCodec.encode(validFile())
         val withExtra = text.dropLast(1) + ",\"futureField\": {\"x\": 1}}"

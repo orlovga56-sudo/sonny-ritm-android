@@ -71,6 +71,27 @@ class AlarmScheduleStateTest {
     }
 
     @Test
+    fun perAlarmMelodyVolumeAndLouderModeArePersisted() = runBlocking {
+        val created = repository.saveAlarm(
+            alarm().copy(
+                soundKey = "user:content://media/external/audio/media/42",
+                volume = 1f,
+                louder = true,
+            )
+        )
+
+        val stored = repository.getAlarm(created.id)!!
+        assertEquals("user:content://media/external/audio/media/42", stored.soundKey)
+        assertEquals(1f, stored.volume, 0.0001f)
+        assertTrue(stored.louder)
+
+        val edited = repository.saveAlarm(stored.copy(soundKey = "system:content://settings/system/alarm_alert", louder = false))
+        assertEquals("system:content://settings/system/alarm_alert", repository.getAlarm(created.id)!!.soundKey)
+        assertFalse(edited.louder)
+        assertEquals(1L, edited.scheduleRevision)
+    }
+
+    @Test
     fun duplicateTriggerIsClaimedExactlyOnce() = runBlocking {
         val created = repository.saveAlarm(alarm())
         val trigger = Instant.ofEpochMilli(1_800_000_000_000L)

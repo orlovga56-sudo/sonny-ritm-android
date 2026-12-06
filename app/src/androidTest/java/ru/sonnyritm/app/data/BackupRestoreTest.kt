@@ -147,6 +147,42 @@ class BackupRestoreTest {
     }
 
     @Test
+    fun backupRoundTripKeepsPerAlarmMelodyLoudnessAndGlobalDefaults() = runBlocking {
+        seedNight()
+        val alarm = db.alarmDao().getAll().single()
+        db.alarmDao().update(
+            alarm.copy(
+                soundKey = "user:content://media/external/audio/media/42",
+                volume = 1f,
+                louder = true,
+            )
+        )
+        settings.flow.value = settings.current.copy(
+            alarmDefaultSoundKey = "system:content://settings/system/alarm_alert",
+            alarmDefaultVolume = 0.7f,
+            alarmDefaultLouder = true,
+        )
+        val json = manager().exportJson()
+
+        db.openHelper.writableDatabase.apply {
+            execSQL("DELETE FROM sleep_intervals")
+            execSQL("DELETE FROM sleep_nights")
+            execSQL("DELETE FROM alarms")
+            execSQL("DELETE FROM wellbeing")
+        }
+        settings.flow.value = UserSettings()
+        manager().importJson(json).getOrThrow()
+
+        val restored = db.alarmDao().getAll().single()
+        assertEquals("user:content://media/external/audio/media/42", restored.soundKey)
+        assertEquals(1f, restored.volume, 0.0001f)
+        assertTrue(restored.louder)
+        assertEquals("system:content://settings/system/alarm_alert", settings.current.alarmDefaultSoundKey)
+        assertEquals(0.7f, settings.current.alarmDefaultVolume, 0.0001f)
+        assertTrue(settings.current.alarmDefaultLouder)
+    }
+
+    @Test
     fun repeatedImportDoesNotDuplicateAlarmsOrNights() = runBlocking {
         seedNight()
         val json = manager().exportJson()

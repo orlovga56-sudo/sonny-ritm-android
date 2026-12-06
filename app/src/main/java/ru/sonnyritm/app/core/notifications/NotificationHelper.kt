@@ -58,6 +58,7 @@ object NotificationHelper {
         alarm: Alarm,
         alarmVolumeMuted: Boolean = false,
         fullScreen: Boolean = true,
+        soundFallback: Boolean = false,
     ): android.app.Notification {
         ensureChannels(context)
         val fullScreenIntent = Intent(context, AlarmActiveActivity::class.java).apply {
@@ -66,6 +67,7 @@ object NotificationHelper {
             putExtra("label", alarm.label)
             putExtra("soundKey", alarm.soundKey)
             putExtra("volume", alarm.volume)
+            putExtra("louder", alarm.louder)
             putExtra("gradual", alarm.gradual)
             putExtra("hour", alarm.hour)
             putExtra("minute", alarm.minute)
@@ -105,6 +107,7 @@ object NotificationHelper {
             .setContentText(
                 when {
                     alarmVolumeMuted -> "Звук выключен в системе · включите громкость будильника"
+                    soundFallback -> "Мелодия недоступна · играет встроенный «Рассвет»"
                     fullScreen -> "Пора просыпаться · ${alarm.timeText}"
                     else -> "Тихое пробуждение уже началось · основной будильник в ${alarm.timeText}"
                 }

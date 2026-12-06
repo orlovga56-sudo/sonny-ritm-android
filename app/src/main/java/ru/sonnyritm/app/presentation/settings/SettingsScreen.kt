@@ -208,6 +208,14 @@ fun SettingsScreen(
                 }
             }
             item {
+                AlarmSoundDefaultsCard(
+                    soundKey = state.settings.alarmDefaultSoundKey,
+                    volume = state.settings.alarmDefaultVolume,
+                    louder = state.settings.alarmDefaultLouder,
+                    onSave = viewModel::setAlarmDefaults,
+                )
+            }
+            item {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column {
                         Text("Автоматическое отслеживание", style = MaterialTheme.typography.titleLarge, color = TextPrimary)

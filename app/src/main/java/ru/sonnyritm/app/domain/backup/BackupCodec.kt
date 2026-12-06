@@ -19,7 +19,7 @@ sealed interface BackupDecodeResult {
  */
 object BackupCodec {
     const val FORMAT = "sleep-rhythm-backup"
-    const val CURRENT_VERSION = 1
+    const val CURRENT_VERSION = 2
     const val MAX_BYTES = 8 * 1024 * 1024
 
     private val json = Json {
@@ -92,7 +92,9 @@ object BackupCodec {
             if (alarm.volume !in 0f..1f) return "Некорректная громкость будильника."
             if (alarm.windowMinutes !in 0..60) return "Некорректное окно мягкого пробуждения."
             if (alarm.snoozeMinutes !in 0..60) return "Некорректный интервал откладывания."
-            if (alarm.label.length > 100 || alarm.soundKey.length > 100) return "Слишком длинное поле будильника."
+            // soundKey can be a persisted content URI for a user's own audio
+            // file, so the limit only guards against absurd payloads.
+            if (alarm.label.length > 100 || alarm.soundKey.length > 4_096) return "Слишком длинное поле будильника."
         }
 
         for (item in file.wellbeing) {
@@ -105,6 +107,8 @@ object BackupCodec {
         if (file.settings.sleepLatencyMinutes !in 0..120) return "Некорректная задержка засыпания."
         if (file.settings.displayName.length > 100) return "Слишком длинное имя."
         if (file.settings.morningPlan.length > 2_000) return "Слишком длинный план на день."
+        if (file.settings.alarmDefaultVolume !in 0f..1f) return "Некорректная громкость будильника по умолчанию."
+        if (file.settings.alarmDefaultSoundKey.length > 4_096) return "Слишком длинная мелодия по умолчанию."
         return null
     }
 }

@@ -79,7 +79,8 @@ class AlarmActiveActivity : ComponentActivity() {
         val alarmId = intent.getLongExtra("alarmId", -1)
         val label = intent.getStringExtra("label") ?: "Подъём"
         val soundKey = intent.getStringExtra("soundKey") ?: "dawn_light"
-        val volume = intent.getFloatExtra("volume", 0.8f)
+        val volume = intent.getFloatExtra("volume", 0.9f)
+        val louder = intent.getBooleanExtra("louder", false)
         val gradual = intent.getBooleanExtra("gradual", true)
         val snoozeMinutes = intent.getIntExtra("snoozeMinutes", 10)
         val hour = intent.getIntExtra("hour", LocalTime.now().hour)
@@ -95,6 +96,7 @@ class AlarmActiveActivity : ComponentActivity() {
                 putExtra("label", label)
                 putExtra("soundKey", soundKey)
                 putExtra("volume", volume)
+                putExtra("louder", louder)
                 putExtra("gradual", gradual)
                 putExtra("hour", hour)
                 putExtra("minute", minute)
@@ -126,6 +128,7 @@ class AlarmActiveActivity : ComponentActivity() {
                             label = label,
                             soundKey = soundKey,
                             volume = volume,
+                            louder = louder,
                             gradual = gradual,
                             windowMinutes = wakeMinutes,
                             snoozeMinutes = snoozeMinutes,

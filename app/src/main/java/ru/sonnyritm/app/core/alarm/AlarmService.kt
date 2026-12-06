@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -13,9 +14,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
-import ru.sonnyritm.app.R
 import ru.sonnyritm.app.core.notifications.NotificationHelper
 import ru.sonnyritm.app.domain.model.Alarm
+import ru.sonnyritm.app.domain.model.AlarmSoundRef
 
 class AlarmService : Service() {
     companion object {
@@ -32,6 +33,7 @@ class AlarmService : Service() {
     }
 
     private var player: MediaPlayer? = null
+    private var enhancer: LoudnessEnhancer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var alarm: Alarm? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -101,7 +103,8 @@ class AlarmService : Service() {
         val id = intent.getLongExtra("alarmId", -1)
         val label = intent.getStringExtra("label") ?: "Подъём"
         val soundKey = intent.getStringExtra("soundKey") ?: "dawn_light"
-        val volume = intent.getFloatExtra("volume", 0.8f)
+        val volume = intent.getFloatExtra("volume", 0.9f)
+        val louder = intent.getBooleanExtra("louder", false)
         val gradual = intent.getBooleanExtra("gradual", true)
         val hour = intent.getIntExtra("hour", 7)
         val minute = intent.getIntExtra("minute", 0)
@@ -117,6 +120,7 @@ class AlarmService : Service() {
             label = label,
             soundKey = soundKey,
             volume = volume,
+            louder = louder,
             gradual = gradual,
             windowMinutes = wakeMinutes,
             snoozeMinutes = snooze,
@@ -151,59 +155,96 @@ class AlarmService : Service() {
         val ringLimit = MAX_RING_MS + if (startFull) 0L else (rampTotalMsOverride ?: 0L)
         handler.postDelayed(autoStop, ringLimit)
         requestAudioFocus()
-        startPlayback(model, startFull)
+        val fallback = startPlayback(model, startFull)
+        if (fallback) {
+            // The selected file disappeared. The alarm still rings with the
+            // bundled fallback; updating the same foreground notification
+            // explains what happened (and needs no extra notification grant).
+            runCatching {
+                startForeground(
+                    NotificationHelper.ALARM_NOTIFICATION_ID,
+                    NotificationHelper.alarmNotification(
+                        this,
+                        model,
+                        alarmVolumeMuted,
+                        fullScreen = startFull,
+                        soundFallback = true,
+                    ),
+                )
+            }
+        }
         acquireWakeLock()
         return START_NOT_STICKY
     }
 
-    private fun startPlayback(model: Alarm, startFull: Boolean) {
+    /** Returns true when the requested melody was unavailable and a fallback played. */
+    private fun startPlayback(model: Alarm, startFull: Boolean): Boolean {
         handler.removeCallbacks(ramp)
         playback?.stop()
         playback = null
         runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
+        releaseEnhancer()
         rampTicks = 0
-        val resId = when (model.soundKey) {
-            "soft_rain" -> R.raw.soft_rain
-            "morning_bells" -> R.raw.morning_bells
-            else -> R.raw.dawn_light
+        val ref = AlarmSoundRef.decode(model.soundKey)
+        val opened = runCatching { AlarmAudioFactory.open(this, ref, model.louder) }
+            .onFailure { Log.e("AlarmService", "Cannot open melody ${ref.storageValue}", it) }
+            .getOrNull()
+        if (opened == null) {
+            Log.e("AlarmService", "No playable melody at all; alarm is silent")
+            return false
         }
-        val created = createPlayer(resId, model.soundKey)
-        Log.d("AlarmService", "startPlayback soundKey=${model.soundKey} resId=$resId created=${created != null} startFull=$startFull wakeMinutes=${model.windowMinutes}")
-        if (created != null) {
-            created.isLooping = true
-            player = created
-            val totalMs = rampTotalMsOverride
-                ?: if (model.windowMinutes > 0) model.windowMinutes * 60_000L else defaultRampMs
-            val controller = AlarmPlaybackController(
-                clock = PlaybackClock { SystemClock.elapsedRealtime() },
-                output = mediaPlayerOutput(created),
+        val created = opened.player
+        enhancer = opened.enhancer
+        created.isLooping = true
+        player = created
+        Log.d(
+            "AlarmService",
+            "startPlayback requested=${ref.storageValue} played=${opened.played.storageValue} " +
+                "fallback=${opened.fallbackUsed} louder=${model.louder} enhancer=${enhancer != null} " +
+                "startFull=$startFull wakeMinutes=${model.windowMinutes}",
+        )
+        val totalMs = rampTotalMsOverride
+            ?: if (model.windowMinutes > 0) model.windowMinutes * 60_000L else defaultRampMs
+        val controller = AlarmPlaybackController(
+            clock = PlaybackClock { SystemClock.elapsedRealtime() },
+            output = mediaPlayerOutput(created),
+        )
+        playback = controller
+        try {
+            controller.start(
+                AlarmPlaybackController.Config(
+                    targetVolume = LoudnessPolicy.playerVolume(model.volume),
+                    rampMs = totalMs,
+                    gradual = model.gradual,
+                    startFull = startFull,
+                ),
             )
-            playback = controller
-            try {
-                controller.start(
-                    AlarmPlaybackController.Config(
-                        targetVolume = model.volume,
-                        rampMs = totalMs,
-                        gradual = model.gradual,
-                        startFull = startFull,
-                    ),
-                )
-                Log.d(
-                    "AlarmService",
-                    "MediaPlayer started: isPlaying=${created.isPlaying} startFull=$startFull " +
-                        "phase=${controller.phase} rampMs=$totalMs",
-                )
-                if (controller.isRamping) handler.postDelayed(ramp, 0)
-            } catch (e: Exception) {
-                Log.e("AlarmService", "MediaPlayer.start failed for soundKey=${model.soundKey}", e)
-                controller.stop()
-                playback = null
-                player = null
-                runCatching { created.release() }
+            Log.d(
+                "AlarmService",
+                "MediaPlayer started: isPlaying=${created.isPlaying} startFull=$startFull " +
+                    "phase=${controller.phase} rampMs=$totalMs target=${model.volume}",
+            )
+            if (controller.isRamping) handler.postDelayed(ramp, 0)
+        } catch (e: Exception) {
+            Log.e("AlarmService", "MediaPlayer.start failed for soundKey=${model.soundKey}", e)
+            controller.stop()
+            playback = null
+            player = null
+            runCatching { created.release() }
+        }
+        return opened.fallbackUsed
+    }
+
+    private fun releaseEnhancer() {
+        enhancer?.let { effect ->
+            runCatching {
+                effect.enabled = false
+                effect.release()
             }
         }
+        enhancer = null
     }
 
     private fun mediaPlayerOutput(mediaPlayer: MediaPlayer): PlaybackOutput = object : PlaybackOutput {
@@ -220,37 +261,6 @@ class AlarmService : Service() {
 
         override fun setVolume(volume: Float) {
             mediaPlayer.setVolume(volume, volume)
-        }
-    }
-
-    /**
-     * Audio attributes are applied to a fresh player before the data source is
-     * prepared. MediaPlayer.create() prepares with default (media) attributes,
-     * which is why the alarm used to follow the media stream instead of the
-     * alarm stream and could be muted by silent mode.
-     */
-    private fun createPlayer(resId: Int, soundKey: String): MediaPlayer? {
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        val candidate = MediaPlayer()
-        return try {
-            candidate.setAudioAttributes(attributes)
-            candidate.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
-            val afd = resources.openRawResourceFd(resId)
-                ?: throw IllegalStateException("No file descriptor for raw resource $resId")
-            afd.use { candidate.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
-            candidate.setOnErrorListener { _, what, extra ->
-                Log.e("AlarmService", "MediaPlayer error what=$what extra=$extra soundKey=$soundKey")
-                true
-            }
-            candidate.prepare()
-            candidate
-        } catch (e: Exception) {
-            Log.e("AlarmService", "MediaPlayer preparation failed for soundKey=$soundKey", e)
-            runCatching { candidate.release() }
-            null
         }
     }
 
@@ -349,6 +359,7 @@ class AlarmService : Service() {
         runCatching { if (player?.isPlaying == true) player?.stop() }
         runCatching { player?.release() }
         player = null
+        releaseEnhancer()
         abandonAudioFocus()
         wakeLock?.let {
             runCatching { if (it.isHeld) it.release() }

@@ -184,6 +184,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { container.settingsRepository.update { it.copy(morningPlan = text.take(500)) } }
     }
 
+    /** Global defaults apply only to alarms created afterwards. */
+    fun setAlarmDefaults(soundKey: String, volume: Float, louder: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.update {
+                it.copy(
+                    alarmDefaultSoundKey = soundKey,
+                    alarmDefaultVolume = volume.coerceIn(0f, 1f),
+                    alarmDefaultLouder = louder,
+                )
+            }
+        }
+    }
+
     fun startManualSleep() {
         viewModelScope.launch {
             container.settingsRepository.update { it.copy(manualSleepStartedAt = Instant.now().toEpochMilli()) }

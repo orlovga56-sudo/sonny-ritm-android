@@ -120,4 +120,34 @@ class SleepDatabaseMigrationTest {
         }
         migrated.close()
     }
+
+    @Test
+    fun migrate5To6AddsLouderWithoutChangingExistingAlarm() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase(databaseName)
+
+        val old = helper.createDatabase(databaseName, 5)
+        old.execSQL(
+            "INSERT INTO alarms (hour, minute, label, daysMask, soundKey, volume, gradual, windowMinutes, enabled, repeatWeekly, snoozeMinutes, lastTriggered, scheduleRevision) " +
+                "VALUES (7, 30, 'Подъём', 1, 'soft_rain', 0.8, 1, 10, 1, 1, 10, NULL, 4)"
+        )
+        old.close()
+
+        val migrated = helper.runMigrationsAndValidate(
+            databaseName,
+            6,
+            true,
+            SleepDatabase.MIGRATION_5_6,
+        )
+        migrated.query("SELECT hour, minute, soundKey, volume, louder, scheduleRevision FROM alarms").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(7, cursor.getInt(0))
+            assertEquals(30, cursor.getInt(1))
+            assertEquals("soft_rain", cursor.getString(2))
+            assertEquals(0.8f, cursor.getFloat(3), 0.0001f)
+            assertEquals(0, cursor.getInt(4))
+            assertEquals(4, cursor.getInt(5))
+        }
+        migrated.close()
+    }
 }

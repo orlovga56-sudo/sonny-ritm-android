@@ -3,6 +3,7 @@ package ru.sonnyritm.app.data.preferences
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -24,6 +25,9 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
         val health = booleanPreferencesKey("health_connect_enabled")
         val auto = booleanPreferencesKey("automatic_tracking")
         val plan = stringPreferencesKey("morning_plan")
+        val alarmDefaultSound = stringPreferencesKey("alarm_default_sound")
+        val alarmDefaultVolume = floatPreferencesKey("alarm_default_volume")
+        val alarmDefaultLouder = booleanPreferencesKey("alarm_default_louder")
     }
 
     override val settings: Flow<UserSettings> = context.sleepRhythmDataStore.data.map { p ->
@@ -36,6 +40,9 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             healthConnectEnabled = p[Keys.health] ?: false,
             useAutomaticTracking = p[Keys.auto] ?: true,
             morningPlan = p[Keys.plan] ?: "",
+            alarmDefaultSoundKey = p[Keys.alarmDefaultSound] ?: UserSettings().alarmDefaultSoundKey,
+            alarmDefaultVolume = (p[Keys.alarmDefaultVolume] ?: UserSettings().alarmDefaultVolume).coerceIn(0f, 1f),
+            alarmDefaultLouder = p[Keys.alarmDefaultLouder] ?: false,
         )
     }
 
@@ -50,6 +57,9 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
                 healthConnectEnabled = p[Keys.health] ?: false,
                 useAutomaticTracking = p[Keys.auto] ?: true,
                 morningPlan = p[Keys.plan] ?: "",
+                alarmDefaultSoundKey = p[Keys.alarmDefaultSound] ?: UserSettings().alarmDefaultSoundKey,
+                alarmDefaultVolume = (p[Keys.alarmDefaultVolume] ?: UserSettings().alarmDefaultVolume).coerceIn(0f, 1f),
+                alarmDefaultLouder = p[Keys.alarmDefaultLouder] ?: false,
             )
             val new = transform(old)
             p[Keys.onboarding] = new.onboardingComplete
@@ -59,6 +69,9 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             p[Keys.health] = new.healthConnectEnabled
             p[Keys.auto] = new.useAutomaticTracking
             p[Keys.plan] = new.morningPlan
+            p[Keys.alarmDefaultSound] = new.alarmDefaultSoundKey
+            p[Keys.alarmDefaultVolume] = new.alarmDefaultVolume.coerceIn(0f, 1f)
+            p[Keys.alarmDefaultLouder] = new.alarmDefaultLouder
             if (new.manualSleepStartedAt == null) p.remove(Keys.manualStart) else p[Keys.manualStart] = new.manualSleepStartedAt
         }
     }

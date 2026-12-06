@@ -154,6 +154,9 @@ class BackupManager(
             healthConnectEnabled = file.settings.healthConnectEnabled,
             useAutomaticTracking = file.settings.useAutomaticTracking,
             morningPlan = file.settings.morningPlan,
+            alarmDefaultSoundKey = file.settings.alarmDefaultSoundKey,
+            alarmDefaultVolume = file.settings.alarmDefaultVolume.coerceIn(0f, 1f),
+            alarmDefaultLouder = file.settings.alarmDefaultLouder,
             // manualSleepStartedAt is deliberately preserved: an old backup must
             // not resume an in-progress manual sleep and produce an implausibly
             // long record.
@@ -387,6 +390,7 @@ private fun Alarm.toBackup() = BackupAlarm(
     daysMask = ru.sonnyritm.app.domain.model.AlarmMath.dayMask(days),
     soundKey = soundKey,
     volume = volume,
+    louder = louder,
     gradual = gradual,
     windowMinutes = windowMinutes,
     enabled = enabled,
@@ -402,6 +406,7 @@ private fun BackupAlarm.toDomain() = Alarm(
     days = ru.sonnyritm.app.domain.model.AlarmMath.daysFromMask(daysMask),
     soundKey = soundKey,
     volume = volume,
+    louder = louder,
     gradual = gradual,
     windowMinutes = windowMinutes,
     enabled = enabled,
@@ -422,6 +427,9 @@ private fun UserSettings.toBackup() = BackupSettings(
     healthConnectEnabled = healthConnectEnabled,
     useAutomaticTracking = useAutomaticTracking,
     morningPlan = morningPlan,
+    alarmDefaultSoundKey = alarmDefaultSoundKey,
+    alarmDefaultVolume = alarmDefaultVolume,
+    alarmDefaultLouder = alarmDefaultLouder,
 )
 
 private fun BackupSettings.toDomain() = UserSettings(
@@ -432,4 +440,7 @@ private fun BackupSettings.toDomain() = UserSettings(
     healthConnectEnabled = healthConnectEnabled,
     useAutomaticTracking = useAutomaticTracking,
     morningPlan = morningPlan,
+    alarmDefaultSoundKey = alarmDefaultSoundKey,
+    alarmDefaultVolume = alarmDefaultVolume,
+    alarmDefaultLouder = alarmDefaultLouder,
 )

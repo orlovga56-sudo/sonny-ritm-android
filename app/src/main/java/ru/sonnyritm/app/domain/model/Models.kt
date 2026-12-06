@@ -68,8 +68,10 @@ data class Alarm(
     val minute: Int,
     val label: String = "Подъём",
     val days: Set<DayOfWeek> = emptySet(),
-    val soundKey: String = "dawn_light",
-    val volume: Float = 0.8f,
+    val soundKey: String = BuiltInAlarmSounds.DEFAULT_KEY,
+    val volume: Float = 0.9f,
+    /** Optional +6 dB loudness enhancement; never raises the system volume. */
+    val louder: Boolean = false,
     val gradual: Boolean = true,
     val windowMinutes: Int = 0,
     val enabled: Boolean = true,
@@ -117,6 +119,10 @@ data class UserSettings(
     val healthConnectEnabled: Boolean = false,
     val useAutomaticTracking: Boolean = true,
     val morningPlan: String = "",
+    /** Melody used only when a new alarm is created. Existing alarms keep theirs. */
+    val alarmDefaultSoundKey: String = BuiltInAlarmSounds.DEFAULT_KEY,
+    val alarmDefaultVolume: Float = 0.9f,
+    val alarmDefaultLouder: Boolean = false,
 )
 
 enum class HealthAvailability { AVAILABLE, UPDATE_REQUIRED, NOT_INSTALLED, ERROR }
