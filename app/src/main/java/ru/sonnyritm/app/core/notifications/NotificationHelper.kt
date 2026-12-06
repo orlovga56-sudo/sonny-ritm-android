@@ -72,6 +72,7 @@ object NotificationHelper {
             putExtra("wakeMinutes", alarm.windowMinutes)
             putExtra("startFull", fullScreen)
             putExtra("snoozeMinutes", alarm.snoozeMinutes)
+            putExtra("scheduleRevision", alarm.scheduleRevision)
             putExtra("fullScreen", fullScreen)
         }
         val fullScreenPi = PendingIntent.getActivity(
@@ -91,6 +92,7 @@ object NotificationHelper {
             .putExtra("alarmId", alarm.id)
             .putExtra("snoozeMinutes", alarm.snoozeMinutes)
             .putExtra("wakeMinutes", alarm.windowMinutes)
+            .putExtra("scheduleRevision", alarm.scheduleRevision)
         val snoozePi = PendingIntent.getBroadcast(
             context,
             alarm.id.toInt() + 200,

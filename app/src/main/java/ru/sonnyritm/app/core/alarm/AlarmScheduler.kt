@@ -101,40 +101,41 @@ class AlarmScheduler(private val context: Context) {
     }
 
     fun cancel(alarmId: Long) {
-        manager.cancel(pendingIntentForId(alarmId))
+        pendingIntentForId(alarmId)?.let(manager::cancel)
         cancelWake(alarmId)
         cancelSnooze(alarmId)
     }
 
+    // Cancellation must never create a token. FLAG_UPDATE_CURRENT would create
+    // an empty PendingIntent just to cancel it, and diagnostics would then
+    // report a token that no scheduled event ever owned.
     private fun cancelSnooze(alarmId: Long) {
         val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_SNOOZE_FIRE)
-        val pi = PendingIntent.getBroadcast(
+        PendingIntent.getBroadcast(
             context,
             alarmId.toInt() + 300,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        manager.cancel(pi)
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        )?.let(manager::cancel)
     }
 
     private fun cancelWake(alarmId: Long) {
         val wakeIntent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_WAKE)
-        val wakePi = PendingIntent.getBroadcast(
+        PendingIntent.getBroadcast(
             context,
             alarmId.toInt(),
             wakeIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        manager.cancel(wakePi)
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        )?.let(manager::cancel)
     }
 
-    private fun pendingIntentForId(alarmId: Long): PendingIntent {
+    private fun pendingIntentForId(alarmId: Long): PendingIntent? {
         val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_FIRE)
         return PendingIntent.getBroadcast(
             context,
             alarmId.toInt(),
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 
@@ -207,8 +208,11 @@ class AlarmScheduler(private val context: Context) {
             putExtra("soundKey", alarm.soundKey)
             putExtra("volume", alarm.volume)
             putExtra("gradual", alarm.gradual)
+            putExtra("hour", alarm.hour)
+            putExtra("minute", alarm.minute)
             putExtra("snoozeMinutes", alarm.snoozeMinutes)
             putExtra("wakeMinutes", alarm.windowMinutes)
+            putExtra("scheduleRevision", alarm.scheduleRevision)
             putExtra("startFull", startFull)
         }
         return PendingIntent.getActivity(

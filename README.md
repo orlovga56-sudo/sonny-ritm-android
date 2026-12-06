@@ -69,10 +69,10 @@ Health Connect. Приложение помогает заметить связ�
 
 ## Скачать
 
-Актуальный опубликованный релиз — **v1.4.1**:
+Актуальный опубликованный релиз — **v1.4.2**:
 [GitHub Releases](https://github.com/orlovga56-sudo/sonny-ritm-android/releases).
 Прямая ссылка на APK:
-[app-release.apk](https://github.com/orlovga56-sudo/sonny-ritm-android/releases/download/v1.4.1/app-release.apk).
+[app-release.apk](https://github.com/orlovga56-sudo/sonny-ritm-android/releases/download/v1.4.2/app-release.apk).
 
 Версия подписывается постоянным ключом из GitHub Secrets. Подробнее — в
 [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
@@ -212,4 +212,4 @@ MIT — см. [LICENSE](LICENSE).
 
 ## Идентификатор
 
-`ru.sonnyritm.app`, версия 1.4.1.
+`ru.sonnyritm.app`, версия 1.4.2.

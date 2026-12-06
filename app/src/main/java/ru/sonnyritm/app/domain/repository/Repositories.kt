@@ -24,9 +24,15 @@ interface AlarmRepository {
     fun observeAlarms(): Flow<List<Alarm>>
     suspend fun getAlarms(): List<Alarm>
     suspend fun getAlarm(id: Long): Alarm?
-    suspend fun saveAlarm(alarm: Alarm): Long
+    /** Returns the stored alarm, including the schedule revision assigned to it. */
+    suspend fun saveAlarm(alarm: Alarm): Alarm
     suspend fun deleteAlarm(id: Long)
-    suspend fun setEnabled(id: Long, enabled: Boolean)
+    /** User-initiated toggle: bumps the revision only when the state changes. */
+    suspend fun setEnabledByUser(id: Long, enabled: Boolean): Alarm?
+    /** Internal one-shot disable after a successful fire; keeps snooze valid. */
+    suspend fun disableAfterOneShotTrigger(id: Long, revision: Long, triggerAt: Instant): Boolean
+    /** Atomic claim of one scheduled occurrence; true only for the first receiver. */
+    suspend fun claimTrigger(id: Long, revision: Long, triggerAt: Instant): Boolean
     suspend fun markTriggered(id: Long, at: Instant)
 }
 

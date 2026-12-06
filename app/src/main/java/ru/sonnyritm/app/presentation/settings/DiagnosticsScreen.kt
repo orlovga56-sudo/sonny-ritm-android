@@ -51,7 +51,6 @@ import ru.sonnyritm.app.core.design.Success
 import ru.sonnyritm.app.core.design.TextPrimary
 import ru.sonnyritm.app.core.design.TextSecondary
 import ru.sonnyritm.app.core.permissions.PermissionHelper
-import ru.sonnyritm.app.domain.model.AlarmMath
 import ru.sonnyritm.app.domain.model.HealthAvailability
 import ru.sonnyritm.app.presentation.AppUiState
 import java.time.Instant
@@ -186,16 +185,31 @@ private fun buildDiagnostics(context: Context, state: AppUiState): List<Diagnost
     }
     val batteryUnrestricted = powerManager.isIgnoringBatteryOptimizations(context.packageName)
     val notificationsEnabled = notificationManager.areNotificationsEnabled()
-    val next = state.alarms
-        .filter { it.enabled }
-        .mapNotNull { AlarmMath.nextTrigger(it, Instant.now()) }
-        .minOrNull()
+    val alarmInfo = alarmDiagnostics(state.alarms, Instant.now())
+    val next = alarmInfo.nextTrigger
     val formatter = DateTimeFormatter.ofPattern("dd.MM, HH:mm")
     val zone = ZoneId.systemDefault()
-    val enabledAlarms = state.alarms.count { it.enabled }
-    val smartWakeScheduled = state.alarms.any { it.enabled && it.gradual && it.windowMinutes > 0 }
-    val pendingAlarmExists = state.alarms.any { alarm ->
+    val enabledAlarms = alarmInfo.enabledCount
+    val smartWakeScheduled = alarmInfo.smartWakeConfigured
+    val enabledAlarmList = alarmInfo.enabledAlarms
+    // Only an enabled alarm can own a meaningful PendingIntent. A disabled
+    // record may still have an old token; reporting it as an active alarm would
+    // be misleading.
+    val pendingAlarmExists = enabledAlarmList.any { alarm ->
         val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_FIRE).apply {
+            putExtra("alarmId", alarm.id)
+            putExtra("scheduleRevision", alarm.scheduleRevision)
+        }
+        PendingIntent.getBroadcast(
+            context,
+            alarm.id.toInt(),
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        ) != null
+    }
+    val pendingWakeExists = enabledAlarmList.any { alarm ->
+        if (!alarm.gradual || alarm.windowMinutes <= 0) return@any false
+        val intent = Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_WAKE).apply {
             putExtra("alarmId", alarm.id)
             putExtra("scheduleRevision", alarm.scheduleRevision)
         }
@@ -272,14 +286,33 @@ private fun buildDiagnostics(context: Context, state: AppUiState): List<Diagnost
             state.healthAvailability == HealthAvailability.AVAILABLE && state.healthSleepPermissionGranted,
         ),
         DiagnosticItem(
-            "Smart Wake запланирован",
-            if (smartWakeScheduled) "Окно пробуждения настроено" else "Не настроен",
-            smartWakeScheduled,
+            "Smart Wake (расчёт приложения)",
+            if (smartWakeScheduled) "Окно рассчитано по настройкам включённого будильника" else "Не настроен",
+            null,
         ),
         DiagnosticItem(
-            "PendingIntent будильника",
-            if (pendingAlarmExists) "Существует для включённого будильника" else "Не найден — пересоберите расписание",
-            pendingAlarmExists,
+            "Smart Wake PendingIntent (токен)",
+            if (pendingWakeExists) "Токен существует для включённого будильника" else "Токен не найден",
+            null,
+        ),
+        DiagnosticItem(
+            "Smart Wake: системное событие",
+            "Невозможно проверить публичным API — подтверждается только реальным срабатыванием",
+            null,
+        ),
+        DiagnosticItem(
+            "PendingIntent основного сигнала (токен)",
+            if (pendingAlarmExists) {
+                "Токен существует для включённого будильника; это не подтверждает регистрацию в AlarmManager"
+            } else {
+                "Токен не найден — пересоберите расписание"
+            },
+            null,
+        ),
+        DiagnosticItem(
+            "Основной сигнал: системное событие",
+            "Невозможно проверить публичным API — подтверждается только реальным срабатыванием",
+            null,
         ),
         DiagnosticItem(
             "Автоматическое отслеживание",

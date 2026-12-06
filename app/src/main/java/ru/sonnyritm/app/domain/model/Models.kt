@@ -211,6 +211,34 @@ object AlarmMath {
      */
     fun isEventStale(intentRevision: Long, alarm: Alarm): Boolean = intentRevision != alarm.scheduleRevision
 
+    enum class FireEventCheck { ACCEPTED, MISSING_DATA, STALE_REVISION, OUT_OF_WINDOW }
+
+    /**
+     * Validates a main-fire broadcast before any database write.
+     *
+     * A missing extra is never treated as revision 0 or "now": such an event
+     * must be rejected instead of becoming accidentally valid. The delivery
+     * window is deliberately generous because AlarmManager may deliver late
+     * after Doze, but an event from a previous week or one from a changed clock
+     * far in the future is not a normal delayed alarm.
+     */
+    fun checkMainFireEvent(
+        alarm: Alarm,
+        hasRevision: Boolean,
+        intentRevision: Long,
+        hasTriggerAt: Boolean,
+        triggerAtMillis: Long,
+        nowMillis: Long,
+        maxDelayMs: Long = 24 * 60 * 60 * 1000L,
+        maxEarlyMs: Long = 15 * 60 * 1000L,
+    ): FireEventCheck {
+        if (!hasRevision || !hasTriggerAt || triggerAtMillis <= 0L) return FireEventCheck.MISSING_DATA
+        if (isEventStale(intentRevision, alarm)) return FireEventCheck.STALE_REVISION
+        if (triggerAtMillis < nowMillis - maxDelayMs) return FireEventCheck.OUT_OF_WINDOW
+        if (triggerAtMillis > nowMillis + maxEarlyMs) return FireEventCheck.OUT_OF_WINDOW
+        return FireEventCheck.ACCEPTED
+    }
+
     fun dayMask(days: Set<DayOfWeek>): Int = days.fold(0) { acc, d -> acc or (1 shl (d.value - 1)) }
 
     fun daysFromMask(mask: Int): Set<DayOfWeek> =

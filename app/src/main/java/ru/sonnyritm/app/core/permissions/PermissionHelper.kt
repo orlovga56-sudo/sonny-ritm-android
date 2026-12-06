@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.Manifest
 import androidx.core.app.NotificationManagerCompat
 import ru.sonnyritm.app.core.tracking.UsageAccess
 
@@ -29,10 +28,11 @@ object PermissionHelper {
             (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
         }
         val fullScreenIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.USE_FULL_SCREEN_INTENT,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            // Android 14+ can revoke this special access independently of the
+            // manifest permission. checkSelfPermission() returns granted even
+            // when the user revoked it, so the platform query is authoritative.
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .canUseFullScreenIntent()
         } else true
         return PermissionState(UsageAccess.hasAccess(context), exact, notifications, fullScreenIntent)
     }

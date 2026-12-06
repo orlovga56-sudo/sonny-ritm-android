@@ -48,13 +48,18 @@ class AlarmReceiver : BroadcastReceiver() {
         val now = Instant.now()
         val id = intent.getLongExtra("alarmId", -1)
         if (id <= 0) return
+        if (!intent.hasExtra("scheduleRevision")) {
+            Log.w(TAG, "Wake ignored: event has no schedule revision")
+            return
+        }
+        val intentRevision = intent.getLongExtra("scheduleRevision", -1)
         val alarm = app.container.alarmRepository.getAlarm(id)
         if (alarm == null) {
             Log.w(TAG, "Wake ignored: alarm $id no longer exists")
             return
         }
-        if (AlarmMath.isEventStale(intent.getLongExtra("scheduleRevision", alarm.scheduleRevision), alarm)) {
-            Log.w(TAG, "Wake ignored: stale schedule revision ${intent.getLongExtra("scheduleRevision", alarm.scheduleRevision)} for alarm $id")
+        if (AlarmMath.isEventStale(intentRevision, alarm)) {
+            Log.w(TAG, "Wake ignored: stale schedule revision $intentRevision for alarm $id")
             return
         }
         if (!AlarmMath.isWakeDue(alarm, now)) {
@@ -70,11 +75,25 @@ class AlarmReceiver : BroadcastReceiver() {
     private suspend fun handleSnooze(context: Context, app: SleepRhythmApp, intent: Intent) {
         val id = intent.getLongExtra("alarmId", -1)
         if (id <= 0) return
-        // A snooze is allowed even for a one-shot alarm that was disabled after
-        // its first fire, but never for an alarm that has been deleted.
-        val alarm = app.container.alarmRepository.getAlarm(id) ?: return
-        if (AlarmMath.isEventStale(intent.getLongExtra("scheduleRevision", alarm.scheduleRevision), alarm)) {
-            Log.w(TAG, "Snooze ignored: stale schedule revision for alarm $id")
+        if (!intent.hasExtra("scheduleRevision")) {
+            Log.w(TAG, "Snooze ignored: event has no schedule revision")
+            return
+        }
+        // A snooze is an explicit one-shot request from the user. It is allowed
+        // even for a one-shot alarm that was disabled after its first fire, and
+        // it survives a later edit of the same alarm: otherwise changing the
+        // alarm time would silently cancel an already requested snooze. Only a
+        // deleted alarm invalidates it. Pressing "Snooze" on an old notification
+        // is still rejected by AlarmActionReceiver, where the revision check
+        // distinguishes a stale UI action from an already scheduled timer.
+        val alarm = app.container.alarmRepository.getAlarm(id)
+        if (alarm == null) {
+            Log.w(TAG, "Snooze ignored: alarm $id no longer exists")
+            return
+        }
+        val intentRevision = intent.getLongExtra("scheduleRevision", -1)
+        if (intentRevision > alarm.scheduleRevision) {
+            Log.w(TAG, "Snooze ignored: event revision $intentRevision is newer than alarm ${alarm.scheduleRevision}")
             return
         }
         startAlarmService(context, alarm, startFull = true, rampMs = null)
@@ -85,20 +104,40 @@ class AlarmReceiver : BroadcastReceiver() {
         if (id <= 0) return
         val alarm = app.container.alarmRepository.getAlarm(id) ?: return
         if (!alarm.enabled) return
-        // Ignore broadcasts that were created for a schedule generation which
-        // has already been replaced by a newer one (alarm edited or deleted since
-        // the PendingIntent was created).
-        if (AlarmMath.isEventStale(intent.getLongExtra("scheduleRevision", alarm.scheduleRevision), alarm)) {
-            Log.w(TAG, "Main alarm event ignored as stale for alarm $id, revision=${intent.getLongExtra("scheduleRevision", alarm.scheduleRevision)}")
+        val nowMillis = System.currentTimeMillis()
+        val triggerAtMillis = intent.getLongExtra("triggerAt", -1L)
+        val revision = intent.getLongExtra("scheduleRevision", -1L)
+        val check = AlarmMath.checkMainFireEvent(
+            alarm = alarm,
+            hasRevision = intent.hasExtra("scheduleRevision"),
+            intentRevision = revision,
+            hasTriggerAt = intent.hasExtra("triggerAt"),
+            triggerAtMillis = triggerAtMillis,
+            nowMillis = nowMillis,
+        )
+        if (check != AlarmMath.FireEventCheck.ACCEPTED) {
+            Log.w(TAG, "Main alarm event rejected for alarm $id: $check")
             return
         }
-        app.container.alarmRepository.markTriggered(id, Instant.now())
+        // This is the single idempotency gate. Room performs the revision check,
+        // the enabled check and the trigger comparison inside one UPDATE, so two
+        // receivers delivered the same triggerAt cannot both start playback.
+        if (!app.container.alarmRepository.claimTrigger(id, revision, Instant.ofEpochMilli(triggerAtMillis))) {
+            Log.w(TAG, "Main alarm event already handled for alarm $id at $triggerAtMillis")
+            return
+        }
         startAlarmService(context, alarm, startFull = true, rampMs = null)
         if (alarm.repeatWeekly) {
             // Empty days means "every day"; selected days are filtered by AlarmMath.
-            app.container.alarmScheduler.schedule(alarm)
+            app.container.alarmScheduler.schedule(
+                alarm.copy(lastTriggered = Instant.ofEpochMilli(triggerAtMillis)),
+            )
         } else {
-            app.container.alarmRepository.setEnabled(id, false)
+            app.container.alarmRepository.disableAfterOneShotTrigger(
+                id = id,
+                revision = revision,
+                triggerAt = Instant.ofEpochMilli(triggerAtMillis),
+            )
         }
     }
 
@@ -114,6 +153,7 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra("minute", alarm.minute)
             putExtra("wakeMinutes", alarm.windowMinutes)
             putExtra("snoozeMinutes", alarm.snoozeMinutes)
+            putExtra("scheduleRevision", alarm.scheduleRevision)
             putExtra("startFull", startFull)
             if (rampMs != null) putExtra("rampMs", rampMs)
         }

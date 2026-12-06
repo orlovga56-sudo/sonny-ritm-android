@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -19,6 +20,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import ru.sonnyritm.app.data.backup.BackupManager
+import ru.sonnyritm.app.data.backup.BackupRecoveryResult
 import ru.sonnyritm.app.data.local.AlarmEntity
 import ru.sonnyritm.app.data.local.BackupRestoreJournalEntity
 import ru.sonnyritm.app.data.local.SleepDatabase
@@ -263,8 +265,8 @@ class BackupRestoreTest {
 
         val result = manager().recoverInterruptedRestore()
 
-        assertTrue(result.recovered)
-        assertFalse(result.committed)
+        assertTrue(result is BackupRecoveryResult.Recovered)
+        assertFalse((result as BackupRecoveryResult.Recovered).committed)
         assertEquals("До восстановления", settings.current.displayName)
         assertEquals(15, settings.current.sleepLatencyMinutes)
         assertFalse(settings.current.onboardingComplete)
@@ -301,8 +303,8 @@ class BackupRestoreTest {
 
         val result = manager().recoverInterruptedRestore()
 
-        assertTrue(result.recovered)
-        assertTrue(result.committed)
+        assertTrue(result is BackupRecoveryResult.Recovered)
+        assertTrue((result as BackupRecoveryResult.Recovered).committed)
         assertEquals("Новое имя", settings.current.displayName)
         assertEquals(45, settings.current.sleepLatencyMinutes)
         assertTrue(settings.current.teenMode)
@@ -316,7 +318,7 @@ class BackupRestoreTest {
     fun recoveryIsNoOpWhenNoJournalExists() = runBlocking {
         val before = settings.current
         val result = manager().recoverInterruptedRestore()
-        assertFalse(result.recovered)
+        assertEquals(BackupRecoveryResult.NoRecoveryNeeded, result)
         assertEquals(before, settings.current)
     }
 
@@ -347,16 +349,79 @@ class BackupRestoreTest {
         assertNull(db.sleepDao().getNight("2026-12-02")?.night?.lastActivity)
         assertNotNull(db.sleepDao().getNight("2026-12-02"))
     }
+
+    @Test
+    fun importIsRejectedWhenAnUnknownJournalCannotBeRecovered() = runBlocking {
+        seedNight()
+        val json = manager().exportJson()
+        db.backupRestoreJournalDao().put(
+            BackupRestoreJournalEntity(
+                phase = "BROKEN",
+                previousSettings = journalJson.encodeToString(BackupSettings(displayName = "old")),
+                targetSettings = journalJson.encodeToString(BackupSettings(displayName = "new")),
+                startedAt = 3,
+            )
+        )
+
+        val result = manager().importJson(json)
+
+        assertTrue(result.isFailure)
+        assertNotNull("An unresolved journal must never be overwritten", db.backupRestoreJournalDao().get())
+    }
+
+    @Test
+    fun failedRecoveryKeepsTheJournalForTheNextSafeRetry() = runBlocking {
+        settings.failUpdates = true
+        db.backupRestoreJournalDao().put(
+            BackupRestoreJournalEntity(
+                phase = "STARTED",
+                previousSettings = journalJson.encodeToString(BackupSettings(displayName = "old")),
+                targetSettings = journalJson.encodeToString(BackupSettings(displayName = "new")),
+                startedAt = 4,
+            )
+        )
+
+        val result = manager().recoverInterruptedRestore()
+
+        assertTrue(result is BackupRecoveryResult.Failed)
+        assertNotNull(db.backupRestoreJournalDao().get())
+    }
+
+    @Test
+    fun twoConcurrentImportsAreSerializedAndDoNotLoseTheJournal() = runBlocking {
+        seedNight()
+        val json = manager().exportJson()
+        db.openHelper.writableDatabase.apply {
+            execSQL("DELETE FROM sleep_intervals")
+            execSQL("DELETE FROM sleep_nights")
+            execSQL("DELETE FROM alarms")
+            execSQL("DELETE FROM wellbeing")
+        }
+
+        // One manager means one mutex: the test must not accidentally create a
+        // separate serialization domain per coroutine.
+        val shared = manager()
+        val first = async { shared.importJson(json) }
+        val second = async { shared.importJson(json) }
+        val results = listOf(first.await(), second.await())
+
+        assertTrue(results.all { it.isSuccess })
+        assertNull(db.backupRestoreJournalDao().get())
+        assertEquals(1, db.sleepDao().getAllNights().size)
+        assertEquals(1, db.alarmDao().getAll().size)
+    }
 }
 
 private class FakeSettingsRepository(initial: UserSettings) : SettingsRepository {
     val flow = MutableStateFlow(initial)
+    var failUpdates = false
 
     val current: UserSettings get() = flow.value
 
     override val settings: Flow<UserSettings> = flow
 
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
+        if (failUpdates) error("simulated DataStore failure")
         flow.value = transform(flow.value)
     }
 }

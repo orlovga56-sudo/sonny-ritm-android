@@ -36,12 +36,23 @@ import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDate
 
-/** Outcome of startup recovery for a restore that was interrupted by a crash. */
-data class BackupRecoveryResult(
-    val recovered: Boolean,
-    val committed: Boolean,
-    val message: String? = null,
-)
+/**
+ * Explicit outcome of startup recovery. "No journal" is not an error and must
+ * never be represented by the same boolean as a failed recovery.
+ */
+sealed interface BackupRecoveryResult {
+    data object NoRecoveryNeeded : BackupRecoveryResult
+
+    data class Recovered(
+        val committed: Boolean,
+        val message: String,
+    ) : BackupRecoveryResult
+
+    data class Failed(
+        val committed: Boolean,
+        val message: String,
+    ) : BackupRecoveryResult
+}
 
 class BackupManager(
     private val context: Context,
@@ -91,12 +102,21 @@ class BackupManager(
         }
     }
 
-    suspend fun importJson(text: String): Result<BackupSummary> = runCatching {
-        val decoded = when (val result = BackupCodec.decode(text)) {
-            is BackupDecodeResult.Success -> result.file
-            is BackupDecodeResult.Error -> error(result.message)
+    /**
+     * All operations that can change the restore journal or user settings are
+     * serialized by one mutex. A new import can never start while recovery or
+     * another import is still running.
+     */
+    suspend fun importJson(text: String): Result<BackupSummary> = withContext(Dispatchers.IO) {
+        operationMutex.withLock {
+            runCatching {
+                val decoded = when (val result = BackupCodec.decode(text)) {
+                    is BackupDecodeResult.Success -> result.file
+                    is BackupDecodeResult.Error -> error(result.message)
+                }
+                restoreLocked(decoded)
+            }
         }
-        restore(decoded)
     }
 
     /**
@@ -115,13 +135,9 @@ class BackupManager(
      * the restore. The journal itself is removed by the Room transaction when it
      * rolls back, so no half-imported rows survive a failure.
      */
-    private val restoreMutex = Mutex()
+    private val operationMutex = Mutex()
 
-    private suspend fun restore(file: BackupFile): BackupSummary = restoreMutex.withLock {
-        restoreInternal(file)
-    }
-
-    private suspend fun restoreInternal(file: BackupFile): BackupSummary {
+    private suspend fun restoreLocked(file: BackupFile): BackupSummary {
         var nightsImported = 0
         var nightsSkipped = 0
         var alarmsImported = 0
@@ -144,20 +160,23 @@ class BackupManager(
             manualSleepStartedAt = previousSettings.manualSleepStartedAt,
         )
         val journal = database.backupRestoreJournalDao()
-        // Never overwrite an unfinished journal: startup recovery has to be
-        // able to finish or roll back the previous operation before a new one
-        // starts, otherwise a crash-recovered state could be replaced blindly.
-        val unfinished = journal.get()
-        if (unfinished != null && unfinished.phase == PHASE_STARTED) {
-            return BackupSummary(
-                nightsImported = 0,
-                nightsSkipped = 0,
-                alarmsImported = 0,
-                alarmsSkipped = 0,
-                wellbeingImported = 0,
-                wellbeingSkipped = 0,
-                settingsRestored = false,
-            )
+        // Never overwrite any unfinished journal, including DATABASE_COMMITTED.
+        // Recovery must finish or roll back the previous operation first; if it
+        // cannot, the import is rejected instead of silently replacing state.
+        if (journal.get() != null) {
+            when (val recovery = recoverLocked()) {
+                is BackupRecoveryResult.Failed -> {
+                    error("Предыдущее восстановление не завершено: ${recovery.message}")
+                }
+                BackupRecoveryResult.NoRecoveryNeeded -> {
+                    // The journal disappeared between the two reads. Re-check
+                    // below to preserve the single-row invariant.
+                }
+                is BackupRecoveryResult.Recovered -> Unit
+            }
+            check(journal.get() == null) {
+                "Журнал восстановления не удалось очистить; новый импорт запрещён."
+            }
         }
         journal.put(
             BackupRestoreJournalEntity(
@@ -257,23 +276,38 @@ class BackupManager(
     }
 
     /**
-     * Called on application start. See [restore] for the journal protocol.
+     * Called on application start. See [restoreLocked] for the journal protocol.
      * Never touches nights, alarms or wellbeing: those are already atomic in
      * Room, so only the DataStore part needs repair.
      */
     suspend fun recoverInterruptedRestore(): BackupRecoveryResult = withContext(Dispatchers.IO) {
+        operationMutex.withLock { recoverLocked() }
+    }
+
+    private suspend fun recoverLocked(): BackupRecoveryResult {
         val journal = database.backupRestoreJournalDao()
-        val entry = journal.get() ?: return@withContext BackupRecoveryResult(false, false)
+        val entry = runCatching { journal.get() }.getOrElse { error ->
+            return BackupRecoveryResult.Failed(
+                committed = false,
+                message = "Не удалось прочитать журнал восстановления: ${error.message ?: "неизвестная ошибка"}",
+            )
+        } ?: return BackupRecoveryResult.NoRecoveryNeeded
+
         val committed = entry.phase == PHASE_DATABASE_COMMITTED
+        if (!committed && entry.phase != PHASE_STARTED) {
+            return BackupRecoveryResult.Failed(
+                committed = false,
+                message = "Неизвестная фаза журнала восстановления: ${entry.phase}",
+            )
+        }
         val encoded = if (committed) entry.targetSettings else entry.previousSettings
-        return@withContext try {
+        return try {
             val restored = settingsJson.decodeFromString<BackupSettings>(encoded).toDomain()
             settingsRepository.update { current ->
                 restored.copy(manualSleepStartedAt = current.manualSleepStartedAt)
             }
             journal.clear()
-            BackupRecoveryResult(
-                recovered = true,
+            BackupRecoveryResult.Recovered(
                 committed = committed,
                 message = if (committed) {
                     "Прерванное восстановление завершено."
@@ -284,7 +318,10 @@ class BackupManager(
         } catch (error: Throwable) {
             // Keep the journal: the next launch will try again rather than
             // silently leaving a half-restored configuration.
-            BackupRecoveryResult(false, committed, error.message)
+            BackupRecoveryResult.Failed(
+                committed = committed,
+                message = error.message ?: "неизвестная ошибка восстановления",
+            )
         }
     }
 

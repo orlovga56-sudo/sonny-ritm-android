@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import ru.sonnyritm.app.SleepRhythmApp
 import ru.sonnyritm.app.core.notifications.NotificationHelper
+import ru.sonnyritm.app.domain.model.AlarmMath
 
 class AlarmActionReceiver : BroadcastReceiver() {
     companion object {
@@ -30,7 +31,13 @@ class AlarmActionReceiver : BroadcastReceiver() {
                 try {
                     val id = intent.getLongExtra("alarmId", -1)
                     val alarm = app.container.alarmRepository.getAlarm(id)
-                    if (alarm != null) {
+                    if (alarm == null) {
+                        Log.w("AlarmActionReceiver", "Snooze ignored: alarm $id no longer exists")
+                    } else if (!intent.hasExtra("scheduleRevision") ||
+                        AlarmMath.isEventStale(intent.getLongExtra("scheduleRevision", -1L), alarm)
+                    ) {
+                        Log.w("AlarmActionReceiver", "Snooze ignored: notification belongs to an older schedule")
+                    } else {
                         app.container.alarmScheduler.scheduleSnooze(
                             alarm,
                             intent.getIntExtra("snoozeMinutes", alarm.snoozeMinutes),

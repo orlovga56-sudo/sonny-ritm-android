@@ -121,6 +121,55 @@ class AlarmMathTest {
     }
 
     @Test
+    fun `main fire requires revision and trigger extras`() {
+        val alarm = Alarm(hour = 7, minute = 30, scheduleRevision = 2)
+        val now = 1_800_000_000_000L
+        assertEquals(
+            AlarmMath.FireEventCheck.MISSING_DATA,
+            AlarmMath.checkMainFireEvent(alarm, false, 2, true, now, now),
+        )
+        assertEquals(
+            AlarmMath.FireEventCheck.MISSING_DATA,
+            AlarmMath.checkMainFireEvent(alarm, true, 2, false, -1, now),
+        )
+        assertEquals(
+            AlarmMath.FireEventCheck.MISSING_DATA,
+            AlarmMath.checkMainFireEvent(alarm, true, 2, true, 0, now),
+        )
+    }
+
+    @Test
+    fun `main fire rejects a stale revision but accepts a delayed event`() {
+        val alarm = Alarm(hour = 7, minute = 30, scheduleRevision = 7)
+        val now = 1_800_000_000_000L
+
+        assertEquals(
+            AlarmMath.FireEventCheck.STALE_REVISION,
+            AlarmMath.checkMainFireEvent(alarm, true, 6, true, now, now),
+        )
+        assertEquals(
+            AlarmMath.FireEventCheck.ACCEPTED,
+            AlarmMath.checkMainFireEvent(alarm, true, 7, true, now - 3 * 60_000L, now),
+        )
+    }
+
+    @Test
+    fun `main fire rejects last week and far future events`() {
+        val alarm = Alarm(hour = 7, minute = 30, scheduleRevision = 7)
+        val now = 1_800_000_000_000L
+        val week = 7 * 24 * 60 * 60_000L
+
+        assertEquals(
+            AlarmMath.FireEventCheck.OUT_OF_WINDOW,
+            AlarmMath.checkMainFireEvent(alarm, true, 7, true, now - week, now),
+        )
+        assertEquals(
+            AlarmMath.FireEventCheck.OUT_OF_WINDOW,
+            AlarmMath.checkMainFireEvent(alarm, true, 7, true, now + 60 * 60_000L, now),
+        )
+    }
+
+    @Test
     fun `event with current schedule revision is fresh`() {
         val alarm = Alarm(hour = 7, minute = 30, scheduleRevision = 4)
         assertEquals(false, AlarmMath.isEventStale(4, alarm))

@@ -53,18 +53,35 @@ class AlarmRepositoryImpl(private val dao: AlarmDao) : AlarmRepository {
     override fun observeAlarms(): Flow<List<Alarm>> = dao.observeAlarms().map { list -> list.map { it.toDomain() } }
     override suspend fun getAlarms(): List<Alarm> = dao.getAll().map { it.toDomain() }
     override suspend fun getAlarm(id: Long): Alarm? = dao.getById(id)?.toDomain()
-    override suspend fun saveAlarm(alarm: Alarm): Long {
+    override suspend fun saveAlarm(alarm: Alarm): Alarm {
         val entity = alarm.toEntity()
         // Any edit of a stored alarm starts a new schedule generation; alarm
         // events created for the previous generation must be ignored later.
+        // The caller gets the stored record back, so scheduling can never use a
+        // stale revision copy from the UI.
         val withRevision = if (entity.id != 0L) {
             val existing = dao.getById(entity.id)
             if (existing != null) entity.copy(scheduleRevision = existing.scheduleRevision + 1) else entity
-        } else entity
-        return dao.insert(withRevision)
+        } else {
+            entity.copy(scheduleRevision = 0)
+        }
+        val id = dao.insert(withRevision)
+        return withRevision.copy(id = id).toDomain()
     }
+
     override suspend fun deleteAlarm(id: Long) = dao.delete(id)
-    override suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
+
+    override suspend fun setEnabledByUser(id: Long, enabled: Boolean): Alarm? {
+        dao.setEnabledByUser(id, enabled)
+        return dao.getById(id)?.toDomain()
+    }
+
+    override suspend fun disableAfterOneShotTrigger(id: Long, revision: Long, triggerAt: Instant): Boolean =
+        dao.disableAfterOneShotTrigger(id, revision, triggerAt.toEpochMilli()) > 0
+
+    override suspend fun claimTrigger(id: Long, revision: Long, triggerAt: Instant): Boolean =
+        dao.claimTrigger(id, revision, triggerAt.toEpochMilli()) > 0
+
     override suspend fun markTriggered(id: Long, at: Instant) = dao.markTriggered(id, at.toEpochMilli())
 }
 

@@ -166,8 +166,33 @@ interface AlarmDao {
     @Query("DELETE FROM alarms WHERE id = :id")
     suspend fun delete(id: Long)
 
-    @Query("UPDATE alarms SET enabled = :enabled WHERE id = :id")
-    suspend fun setEnabled(id: Long, enabled: Boolean)
+    /**
+     * A real user toggle starts a new schedule generation, but only when the
+     * state actually changes. The WHERE clause makes the operation atomic, so
+     * a duplicate toggle cannot bump the revision twice.
+     */
+    @Query("UPDATE alarms SET enabled = :enabled, scheduleRevision = scheduleRevision + 1 WHERE id = :id AND enabled != :enabled")
+    suspend fun setEnabledByUser(id: Long, enabled: Boolean): Int
+
+    /**
+     * Internal one-shot disable after a successful fire. It deliberately does
+     * not bump scheduleRevision: the ringing session and a snooze scheduled from
+     * it must remain valid. The trigger marker protects against re-entry.
+     */
+    @Query("UPDATE alarms SET enabled = 0 WHERE id = :id AND enabled = 1 AND scheduleRevision = :revision AND lastTriggered = :triggerAt")
+    suspend fun disableAfterOneShotTrigger(id: Long, revision: Long, triggerAt: Long): Int
+
+    /**
+     * Atomically claims one scheduled occurrence. Only the first receiver for a
+     * given triggerAt can observe an affected row count of 1; duplicates and
+     * events older than the last handled occurrence are rejected by Room/SQLite
+     * without a read-compare-write race between coroutines.
+     */
+    @Query(
+        "UPDATE alarms SET lastTriggered = :triggerAt WHERE id = :id AND enabled = 1 " +
+            "AND scheduleRevision = :revision AND (lastTriggered IS NULL OR lastTriggered < :triggerAt)"
+    )
+    suspend fun claimTrigger(id: Long, revision: Long, triggerAt: Long): Int
 
     @Query("UPDATE alarms SET lastTriggered = :at WHERE id = :id")
     suspend fun markTriggered(id: Long, at: Long)

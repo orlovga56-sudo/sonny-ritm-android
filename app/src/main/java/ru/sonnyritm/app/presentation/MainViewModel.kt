@@ -45,6 +45,8 @@ data class AppUiState(
     val nextAlarm: Instant? = null,
     val busy: Boolean = false,
     val message: String? = null,
+    /** Non-null while startup recovery failed and new writes are blocked. */
+    val startupBlockedMessage: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -77,8 +79,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshPermissions()
         refreshHealth()
         viewModelScope.launch {
-            val settings = container.currentSettings()
-            if (settings.useAutomaticTracking) container.detectAndSave()
+            container.startupState.collect { startup ->
+                if (startup is ru.sonnyritm.app.AppStartupState.RecoveryBlocked) {
+                    _ui.update {
+                        it.copy(
+                            startupBlockedMessage = startup.message,
+                            message = "Восстановление данных не завершено. Новые записи заблокированы до безопасной повторной попытки.",
+                        )
+                    }
+                } else {
+                    _ui.update { it.copy(startupBlockedMessage = null) }
+                }
+            }
         }
     }
 
@@ -126,6 +138,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissMessage() = _ui.update { it.copy(message = null) }
+
+    fun retryStartupRecovery() {
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true) }
+            val result = container.retryStartup()
+            _ui.update {
+                it.copy(
+                    busy = false,
+                    message = when (result) {
+                        is ru.sonnyritm.app.AppStartupState.RecoveryBlocked ->
+                            "Повторная попытка не удалась: ${result.message}"
+                        else -> "Восстановление завершено. Можно продолжать работу."
+                    },
+                )
+            }
+        }
+    }
 
     fun completeOnboarding() {
         viewModelScope.launch {
@@ -192,8 +221,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveAlarm(alarm: Alarm) {
         viewModelScope.launch {
-            val id = container.alarmRepository.saveAlarm(alarm)
-            val saved = alarm.copy(id = if (id > 0) id else alarm.id)
+            val saved = runCatching { container.alarmRepository.saveAlarm(alarm) }
+                .getOrElse { error ->
+                    _ui.update {
+                        it.copy(message = "Не удалось сохранить будильник: ${error.message ?: "неизвестная ошибка"}.")
+                    }
+                    return@launch
+                }
+            // Schedule exactly the stored record: its scheduleRevision is newer
+            // than the copy that came from the edit form.
             val outcome = container.alarmScheduler.schedule(saved)
             // If the user changed or disabled the alarm that is ringing right
             // now, stop the old playback instead of leaving stale audio.
@@ -212,8 +248,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleAlarm(alarm: Alarm, enabled: Boolean) {
         viewModelScope.launch {
-            container.alarmRepository.setEnabled(alarm.id, enabled)
-            val updated = container.alarmRepository.getAlarm(alarm.id)
+            val updated = container.alarmRepository.setEnabledByUser(alarm.id, enabled)
             if (enabled && updated != null) {
                 val outcome = container.alarmScheduler.schedule(updated)
                 if (outcome.warning != null) _ui.update { it.copy(message = outcome.warning) }
@@ -323,6 +358,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importBackup(uri: Uri) {
         viewModelScope.launch {
+            if (container.startupState.value is ru.sonnyritm.app.AppStartupState.RecoveryBlocked) {
+                _ui.update {
+                    it.copy(message = "Импорт запрещён: сначала завершите восстановление данных.")
+                }
+                return@launch
+            }
             _ui.update { it.copy(busy = true) }
             val result = container.backupManager.importFrom(uri)
             result.onSuccess { container.rescheduleAlarms() }

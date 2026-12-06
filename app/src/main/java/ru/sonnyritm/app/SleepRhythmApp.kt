@@ -7,8 +7,13 @@ import androidx.room.Room
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.sonnyritm.app.core.alarm.AlarmScheduler
 import ru.sonnyritm.app.core.notifications.NotificationHelper
 import ru.sonnyritm.app.core.tracking.SleepAggregationWorker
@@ -44,6 +49,17 @@ data class DetectionOutcome(
     val alreadyRecorded: Boolean = false,
 )
 
+/**
+ * One explicit startup sequence. Reading data is allowed while recovery is in
+ * progress, but automatic detection and any operation that could mix old and
+ * new settings must wait until recovery has succeeded.
+ */
+sealed interface AppStartupState {
+    data object Checking : AppStartupState
+    data object Ready : AppStartupState
+    data class RecoveryBlocked(val message: String) : AppStartupState
+}
+
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val database = Room.databaseBuilder(appContext, SleepDatabase::class.java, "sleep_rhythm.db")
@@ -64,7 +80,49 @@ class AppContainer(context: Context) {
         appVersion = BuildConfig.VERSION_NAME,
     )
 
+    private val _startupState = MutableStateFlow<AppStartupState>(AppStartupState.Checking)
+    val startupState: StateFlow<AppStartupState> = _startupState.asStateFlow()
+    private val startupMutex = Mutex()
+
     suspend fun currentSettings(): UserSettings = settingsRepository.settings.first()
+
+    /**
+     * The single startup flow: recover an interrupted restore, run automatic
+     * detection once, rebuild alarms and publish readiness. No ViewModel runs a
+     * second detection in parallel.
+     */
+    suspend fun runStartup(): AppStartupState = startupMutex.withLock {
+        if (_startupState.value == AppStartupState.Ready) return _startupState.value
+        _startupState.value = AppStartupState.Checking
+        val recovery = backupManager.recoverInterruptedRestore()
+        if (recovery is BackupRecoveryResult.Failed) {
+            Log.e(
+                "SleepRhythmApp",
+                "Interrupted restore recovery failed: committed=${recovery.committed} message=${recovery.message}",
+            )
+            // Alarms live in Room and are independent of the interrupted
+            // settings restore. Re-register them anyway: after a reboot the
+            // system has lost them, and a failed recovery must not make the
+            // user miss an alarm. Automatic detection stays blocked.
+            runCatching { rescheduleAlarms() }
+                .onFailure { Log.e("SleepRhythmApp", "Alarm rescheduling after failed recovery also failed", it) }
+            _startupState.value = AppStartupState.RecoveryBlocked(
+                recovery.message.ifBlank { "Не удалось восстановить согласованное состояние данных." },
+            )
+            return _startupState.value
+        }
+        if (recovery is BackupRecoveryResult.Recovered) {
+            Log.i("SleepRhythmApp", "Interrupted restore recovery: committed=${recovery.committed}")
+        }
+        val settings = currentSettings()
+        if (settings.useAutomaticTracking) detectAndSave()
+        rescheduleAlarms()
+        _startupState.value = AppStartupState.Ready
+        _startupState.value
+    }
+
+    /** Safe retry after a failed recovery; the journal is intentionally kept. */
+    suspend fun retryStartup(): AppStartupState = runStartup()
 
     /**
      * Imports only finished, night-time Health Connect sessions.
@@ -145,6 +203,12 @@ class AppContainer(context: Context) {
     }
 
     suspend fun detectAndSave(): DetectionOutcome {
+        (_startupState.value as? AppStartupState.RecoveryBlocked)?.let { blocked ->
+            return DetectionOutcome(
+                saved = false,
+                reason = "Запись новых данных заблокирована: незавершённое восстановление. ${blocked.message}",
+            )
+        }
         val settings = currentSettings()
         if (!settings.useAutomaticTracking) {
             return DetectionOutcome(false, reason = "Автоматическое отслеживание отключено в профиле.")
@@ -186,10 +250,6 @@ class AppContainer(context: Context) {
     suspend fun rescheduleAlarms() {
         alarmScheduler.rescheduleAll(alarmRepository.getAlarms())
     }
-
-    /** Repairs a backup restore that was interrupted by a crash. */
-    suspend fun recoverInterruptedRestore(): BackupRecoveryResult =
-        backupManager.recoverInterruptedRestore()
 }
 
 class SleepRhythmApp : Application() {
@@ -203,22 +263,10 @@ class SleepRhythmApp : Application() {
         NotificationHelper.ensureChannels(this)
         SleepAggregationWorker.schedule(this)
         scope.launch {
-            // Repair an interrupted backup restore before reading settings or
-            // saving a detected night, otherwise half-restored settings could be
-            // combined with newly written sleep data. The result decides whether
-            // the auto-detection may run at all: a failed repair must not silently
-            // continue with an unknown state.
-            val recovery = container.recoverInterruptedRestore()
-            if (!recovery.recovered) {
-                Log.e(
-                    "SleepRhythmApp",
-                    "Interrupted restore recovery did not complete: phaseCommitted=${recovery.committed} message=${recovery.message}",
-                )
-            }
-            container.currentSettings().let { settings ->
-                if (settings.useAutomaticTracking && recovery.recovered) container.detectAndSave()
-            }
-            container.rescheduleAlarms()
+            // There is exactly one startup sequence. MainViewModel must not run
+            // a second auto-detection; on a failed recovery writes stay blocked
+            // and the durable journal is kept for a safe retry.
+            container.runStartup()
         }
     }
 }

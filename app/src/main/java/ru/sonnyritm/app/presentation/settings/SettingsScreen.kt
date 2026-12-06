@@ -116,6 +116,34 @@ fun SettingsScreen(
                     ScreenHeader("Профиль", "Настройки и доступы")
                 }
             }
+            if (state.startupBlockedMessage != null) {
+                item {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column {
+                            Text(
+                                "Незавершённое восстановление данных",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Orange,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "${state.startupBlockedMessage}. Новые записи приостановлены, журнал сохранён. " +
+                                    "Проверьте свободное место и повторите безопасное восстановление.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            PrimaryButton(
+                                if (state.busy) "Повторяем…" else "Повторить восстановление",
+                                Modifier.fillMaxWidth(),
+                                enabled = !state.busy,
+                            ) {
+                                viewModel.retryStartupRecovery()
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column {
