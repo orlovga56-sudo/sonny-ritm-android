@@ -30,6 +30,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,11 +64,126 @@ import ru.sonnyritm.app.core.design.formatDate
 import ru.sonnyritm.app.core.design.formatMinutes
 import ru.sonnyritm.app.domain.usecase.SleepEditCalculator
 import ru.sonnyritm.app.domain.usecase.SleepEditResult
+import ru.sonnyritm.app.domain.model.SleepPlan
+import ru.sonnyritm.app.domain.model.SleepPlanCalculator
+import ru.sonnyritm.app.domain.model.UserSettings
 import ru.sonnyritm.app.presentation.AppUiState
 import ru.sonnyritm.app.presentation.explanation
 import ru.sonnyritm.app.presentation.hasStageBreakdown
 import ru.sonnyritm.app.presentation.label
 import java.time.Instant
+
+@Composable
+private fun SleepPlanCard(
+    settings: UserSettings,
+    nextAlarm: Instant?,
+    onSave: (SleepPlan) -> Unit,
+) {
+    var desiredMinutes by remember(settings.sleepPlanDesiredMinutes) {
+        mutableStateOf(settings.sleepPlanDesiredMinutes.coerceIn(240, 600))
+    }
+    var bedtimeOverride by remember(settings.sleepPlanBedtimeMinutes) { mutableStateOf(settings.sleepPlanBedtimeMinutes) }
+    var bedtimeInput by remember(settings.sleepPlanBedtimeMinutes) {
+        mutableStateOf(settings.sleepPlanBedtimeMinutes?.let { SleepPlanCalculator.formatClock(it * 60_000L) } ?: "")
+    }
+    var reminderEnabled by remember(settings.eveningReminderEnabled) { mutableStateOf(settings.eveningReminderEnabled) }
+    var reminderMinutes by remember(settings.eveningReminderMinutesBeforeSleep) {
+        mutableStateOf(settings.eveningReminderMinutesBeforeSleep)
+    }
+
+    val bedtime = nextAlarm?.let { SleepPlanCalculator.bedtime(it, desiredMinutes, bedtimeOverride) }
+
+    SectionTitle("План сна")
+    Spacer(Modifier.height(8.dp))
+    Text(
+        "Сколько вы спите по плану и когда лучше лечь. Это личная оценка режима и не медицинская рекомендация.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = TextSecondary,
+    )
+    Spacer(Modifier.height(12.dp))
+    Text("Желаемая продолжительность сна", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+    Spacer(Modifier.height(4.dp))
+    Slider(
+        value = desiredMinutes / 60f,
+        onValueChange = { desiredMinutes = (it * 60f).toInt().coerceIn(240, 600) },
+        valueRange = 4f..10f,
+    )
+    Text(
+        "≈ ${desiredMinutes / 60} ч ${desiredMinutes % 60} мин",
+        style = MaterialTheme.typography.bodyMedium,
+        color = TextPrimary,
+    )
+    Spacer(Modifier.height(12.dp))
+    Text("Ориентировочный режим", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+    if (bedtime != null) {
+        Text(
+            "Ориентировочно отход ко сну: ${SleepPlanCalculator.formatClock(bedtime.toEpochMilli())}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextPrimary,
+        )
+        Text(
+            "До отхода ко сну осталось примерно ${SleepPlanCalculator.minutesToBedtime(bedtime, Instant.now())} мин. Подготовка ко сну — это мягкое пробуждение и спокойный звук.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+        )
+    } else {
+        Text(
+            "Сначала создайте активный будильник — ориентировочное время отхода ко сну рассчитывается по следующему пробуждению.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+        )
+    }
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(
+        value = bedtimeInput,
+        onValueChange = { text ->
+            bedtimeInput = text
+            bedtimeOverride = parseBedtime(text)
+        },
+        label = { Text("Собственное время отхода ко сну (ЧЧ:ММ, необязательно)") },
+        singleLine = true,
+    )
+    Spacer(Modifier.height(12.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Напоминание перед сном", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            Text(
+                "Напоминание «Пора готовиться ко сну» не должно мешать отдыху.",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
+        }
+        Switch(checked = reminderEnabled, onCheckedChange = { reminderEnabled = it })
+    }
+    if (reminderEnabled) {
+        OutlinedTextField(
+            value = reminderMinutes.toString(),
+            onValueChange = { reminderMinutes = it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 },
+            label = { Text("За сколько минут до сна напоминание") },
+            singleLine = true,
+        )
+    }
+    Spacer(Modifier.height(12.dp))
+    PrimaryButton("Сохранить план", Modifier.fillMaxWidth()) {
+        onSave(
+            SleepPlan(
+                desiredSleepMinutes = desiredMinutes,
+                bedtimeMinutes = bedtimeOverride,
+                eveningReminderEnabled = reminderEnabled,
+                eveningReminderMinutesBeforeSleep = reminderMinutes,
+            ),
+        )
+    }
+}
+
+private fun parseBedtime(raw: String): Int? {
+    val normalized = raw.trim()
+    if (normalized.isBlank()) return null
+    val parts = normalized.split(":")
+    val hours = parts.getOrNull(0)?.toIntOrNull() ?: return null
+    val minutes = parts.getOrNull(1)?.toIntOrNull() ?: 0
+    return (hours * 60 + minutes).coerceIn(0, 1439)
+}
 
 @Composable
 fun SleepScreen(
@@ -78,6 +195,7 @@ fun SleepScreen(
     onEditNight: (Long, String, String) -> Unit,
     onHistory: () -> Unit,
     onPermissions: () -> Unit,
+    onSaveSleepPlan: (SleepPlan) -> Unit,
 ) {
     var editNight by remember { mutableStateOf(false) }
     val night = state.lastNight
@@ -179,6 +297,14 @@ fun SleepScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                SleepPlanCard(
+                    settings = state.settings,
+                    nextAlarm = state.nextAlarm,
+                    onSave = onSaveSleepPlan,
+                )
             }
 
             item {

@@ -28,6 +28,11 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
         val alarmDefaultSound = stringPreferencesKey("alarm_default_sound")
         val alarmDefaultVolume = floatPreferencesKey("alarm_default_volume")
         val alarmDefaultLouder = booleanPreferencesKey("alarm_default_louder")
+        val alarmDefaultFallbackSound = stringPreferencesKey("alarm_default_fallback_sound")
+        val sleepPlanDesired = intPreferencesKey("sleep_plan_desired_minutes")
+        val sleepPlanBedtime = intPreferencesKey("sleep_plan_bedtime_minutes")
+        val eveningReminderEnabled = booleanPreferencesKey("evening_reminder_enabled")
+        val eveningReminderMinutesBeforeSleep = intPreferencesKey("evening_reminder_minutes_before_sleep")
     }
 
     override val settings: Flow<UserSettings> = context.sleepRhythmDataStore.data.map { p ->
@@ -43,6 +48,11 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             alarmDefaultSoundKey = p[Keys.alarmDefaultSound] ?: UserSettings().alarmDefaultSoundKey,
             alarmDefaultVolume = (p[Keys.alarmDefaultVolume] ?: UserSettings().alarmDefaultVolume).coerceIn(0f, 1f),
             alarmDefaultLouder = p[Keys.alarmDefaultLouder] ?: false,
+            alarmDefaultFallbackSoundKey = p[Keys.alarmDefaultFallbackSound] ?: UserSettings().alarmDefaultFallbackSoundKey,
+            sleepPlanDesiredMinutes = p[Keys.sleepPlanDesired] ?: 480,
+            sleepPlanBedtimeMinutes = p[Keys.sleepPlanBedtime],
+            eveningReminderEnabled = p[Keys.eveningReminderEnabled] ?: false,
+            eveningReminderMinutesBeforeSleep = p[Keys.eveningReminderMinutesBeforeSleep] ?: 10,
         )
     }
 
@@ -60,6 +70,11 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
                 alarmDefaultSoundKey = p[Keys.alarmDefaultSound] ?: UserSettings().alarmDefaultSoundKey,
                 alarmDefaultVolume = (p[Keys.alarmDefaultVolume] ?: UserSettings().alarmDefaultVolume).coerceIn(0f, 1f),
                 alarmDefaultLouder = p[Keys.alarmDefaultLouder] ?: false,
+                alarmDefaultFallbackSoundKey = p[Keys.alarmDefaultFallbackSound] ?: UserSettings().alarmDefaultFallbackSoundKey,
+                sleepPlanDesiredMinutes = p[Keys.sleepPlanDesired] ?: 480,
+                sleepPlanBedtimeMinutes = p[Keys.sleepPlanBedtime],
+                eveningReminderEnabled = p[Keys.eveningReminderEnabled] ?: false,
+                eveningReminderMinutesBeforeSleep = p[Keys.eveningReminderMinutesBeforeSleep] ?: 10,
             )
             val new = transform(old)
             p[Keys.onboarding] = new.onboardingComplete
@@ -72,6 +87,11 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             p[Keys.alarmDefaultSound] = new.alarmDefaultSoundKey
             p[Keys.alarmDefaultVolume] = new.alarmDefaultVolume.coerceIn(0f, 1f)
             p[Keys.alarmDefaultLouder] = new.alarmDefaultLouder
+            p[Keys.alarmDefaultFallbackSound] = new.alarmDefaultFallbackSoundKey
+            p[Keys.sleepPlanDesired] = new.sleepPlanDesiredMinutes
+            new.sleepPlanBedtimeMinutes?.let { p[Keys.sleepPlanBedtime] = it }
+            p[Keys.eveningReminderEnabled] = new.eveningReminderEnabled
+            p[Keys.eveningReminderMinutesBeforeSleep] = new.eveningReminderMinutesBeforeSleep
             if (new.manualSleepStartedAt == null) p.remove(Keys.manualStart) else p[Keys.manualStart] = new.manualSleepStartedAt
         }
     }

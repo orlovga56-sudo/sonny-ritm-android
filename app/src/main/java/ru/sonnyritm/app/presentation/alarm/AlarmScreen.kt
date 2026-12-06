@@ -1,5 +1,6 @@
 package ru.sonnyritm.app.presentation.alarm
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import ru.sonnyritm.app.core.alarm.AlarmService
 import ru.sonnyritm.app.core.design.AppBackground
 import ru.sonnyritm.app.core.design.EmptyState
 import ru.sonnyritm.app.core.design.GlassCard
@@ -249,11 +251,14 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
     var label by remember { mutableStateOf(initial.label) }
     var days by remember { mutableStateOf(initial.days) }
     var sound by remember { mutableStateOf(initial.soundKey) }
+    var fallback by remember { mutableStateOf(initial.fallbackSoundKey) }
     var volume by remember { mutableStateOf(initial.volume.coerceIn(0.1f, 1f)) }
     var louder by remember { mutableStateOf(initial.louder) }
     var gradual by remember { mutableStateOf(initial.gradual) }
     var window by remember { mutableStateOf(initial.windowMinutes) }
     var testMode by remember { mutableStateOf(false) }
+    var isTesting by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<AlarmService.AlarmTestResult?>(null) }
     var repeat by remember { mutableStateOf(initial.repeatWeekly) }
     var snooze by remember { mutableStateOf(initial.snoozeMinutes) }
     var valid by remember { mutableStateOf(true) }
@@ -336,6 +341,54 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Проверить будильник", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(
+                            "Запускает короткий тест: выбранная и резервная мелодии, громкость, режим «Громче».",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    SecondaryButton("Запустить проверку", Modifier.fillMaxWidth()) {
+                        isTesting = true
+                        AlarmService.testListener = { result ->
+                            testResult = result
+                            isTesting = false
+                        }
+                        context.startService(
+                            Intent(context, AlarmService::class.java).apply {
+                                action = AlarmService.ACTION_TEST_ALARM
+                                putExtra("testSoundKey", sound)
+                                putExtra("testFallbackSoundKey", fallback)
+                                putExtra("testVolume", volume)
+                                putExtra("testLouder", louder)
+                                putExtra("testGradual", true)
+                                putExtra("testWindowMinutes", 10)
+                                putExtra("rampMs", 10_000L)
+                            },
+                        )
+                    }
+                }
+                if (isTesting) {
+                    TextButton(onClick = {
+                        AlarmService.testListener = null
+                        context.stopService(
+                            Intent(context, AlarmService::class.java).apply { action = AlarmService.ACTION_STOP },
+                        )
+                    }) {
+                        Text("Отменить проверку")
+                    }
+                }
+                testResult?.let { result ->
+                    Text(
+                        "Проверка завершена: звук запущен = ${result.started}, резерв = ${result.fallbackUsed}, " +
+                            "громкость усилена = ${result.loudnessApplied}, фокус получен = ${result.audioFocusAcquired}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Мягкое пробуждение", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Switch(
                         checked = gradual,
@@ -379,6 +432,7 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                             soundKey = sound,
                             volume = volume,
                             louder = louder,
+                            fallbackSoundKey = fallback,
                             gradual = gradual,
                             windowMinutes = window,
                             repeatWeekly = repeat,
@@ -397,9 +451,11 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
             initialVolume = volume,
             initialLouder = louder,
             initialTestMode = testMode,
+            initialFallbackSoundKey = fallback,
             onDismiss = { soundDialog = false },
-            onConfirm = { key, selectedVolume, selectedLouder ->
+            onConfirm = { key, fallbackKey, selectedVolume, selectedLouder ->
                 sound = key
+                fallback = fallbackKey
                 volume = selectedVolume
                 louder = selectedLouder
                 soundDialog = false

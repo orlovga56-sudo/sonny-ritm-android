@@ -212,7 +212,13 @@ fun SettingsScreen(
                     soundKey = state.settings.alarmDefaultSoundKey,
                     volume = state.settings.alarmDefaultVolume,
                     louder = state.settings.alarmDefaultLouder,
-                    onSave = viewModel::setAlarmDefaults,
+                    fallbackSoundKey = state.settings.alarmDefaultFallbackSoundKey,
+                    onSave = { key, fallbackKey, volume, louder ->
+                        viewModel.setAlarmDefaults(key, volume, louder)
+                        // The fallback is stored with the same global default
+                        // record; the view model persists the full triplet.
+                        viewModel.setAlarmDefaultFallback(fallbackKey)
+                    },
                 )
             }
             item {

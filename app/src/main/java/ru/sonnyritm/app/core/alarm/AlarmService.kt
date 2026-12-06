@@ -17,11 +17,14 @@ import androidx.core.app.NotificationManagerCompat
 import ru.sonnyritm.app.core.notifications.NotificationHelper
 import ru.sonnyritm.app.domain.model.Alarm
 import ru.sonnyritm.app.domain.model.AlarmSoundRef
+import ru.sonnyritm.app.domain.model.BuiltInAlarmSounds
 
 class AlarmService : Service() {
     companion object {
         const val ACTION_START = "ru.sonnyritm.app.ALARM_SERVICE_START"
         const val ACTION_STOP = "ru.sonnyritm.app.ALARM_SERVICE_STOP"
+        /** Starts a synthetic, user-initiated playback check instead of a real alarm. */
+        const val ACTION_TEST_ALARM = "ru.sonnyritm.app.ALARM_SERVICE_TEST_ALARM"
         /** A ringing alarm stops on its own instead of draining the battery all day. */
         const val MAX_RING_MS = 15 * 60 * 1000L
         /** Relative attenuation used while the user is on a call / another app owns focus. */
@@ -30,7 +33,31 @@ class AlarmService : Service() {
             private set
         @Volatile var currentAlarmId: Long = -1L
             private set
+        @Volatile var isTestRunning: Boolean = false
+            private set
+        @Volatile var testStartedAtMs: Long = 0L
+        @Volatile var lastFallbackUsed: Boolean = false
+        @Volatile var lastPlaybackStarted: Boolean = false
+        @Volatile var lastFocusAcquired: Boolean = false
+        @Volatile var lastLoudnessApplied: Boolean = false
+        var testListener: ((AlarmTestResult) -> Unit)? = null
     }
+
+    /**
+     * Outcome of a user-initiated «Проверить будильник» run. Reported back to the
+     * UI that started the check; the check itself never touches real alarms.
+     */
+    data class AlarmTestResult(
+        val startedAtMs: Long,
+        val endedAtMs: Long,
+        val started: Boolean,
+        val fallbackUsed: Boolean,
+        val playedSoundKey: String?,
+        val playedFallbackSoundKey: String?,
+        val audioFocusAcquired: Boolean,
+        val loudnessApplied: Boolean,
+        val error: String?,
+    )
 
     private var player: MediaPlayer? = null
     private var enhancer: LoudnessEnhancer? = null
@@ -45,6 +72,7 @@ class AlarmService : Service() {
 
     private val autoStop = Runnable {
         Log.w("AlarmService", "Alarm reached the ${MAX_RING_MS / 60_000} min limit and was stopped")
+        if (isTestRunning) finishTest()
         stopSelf()
     }
 
@@ -92,7 +120,12 @@ class AlarmService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            if (isTestRunning) finishTest()
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_TEST_ALARM) {
+            handleAlarmTest(intent)
             return START_NOT_STICKY
         }
         if (intent == null || intent.action != ACTION_START) {
@@ -121,13 +154,30 @@ class AlarmService : Service() {
             soundKey = soundKey,
             volume = volume,
             louder = louder,
+            fallbackSoundKey = intent.getStringExtra("fallbackSoundKey") ?: BuiltInAlarmSounds.DEFAULT_KEY,
             gradual = gradual,
             windowMinutes = wakeMinutes,
             snoozeMinutes = snooze,
             scheduleRevision = revision,
         )
+        val fallback = startAlarmSession(
+            model,
+            startFull = startFull,
+            ringLimitMs = MAX_RING_MS + if (startFull) 0L else (rampTotalMsOverride ?: 0L),
+        )
+        acquireWakeLock()
+        return START_NOT_STICKY
+    }
+
+    /**
+     * Starts one playback session: foreground notification, focus request,
+     * player creation with fallback and the auto-stop timer. Extracted from
+     * [onStartCommand] so the user-initiated alarm check reuses exactly the
+     * same code path as a real alarm.
+     */
+    private fun startAlarmSession(model: Alarm, startFull: Boolean, ringLimitMs: Long): Boolean {
         alarm = model
-        currentAlarmId = id
+        currentAlarmId = model.id
         val alarmVolumeMuted = isAlarmStreamMuted()
         if (alarmVolumeMuted) {
             Log.w("AlarmService", "Alarm stream volume is 0: playback will be silent until the user raises it")
@@ -147,34 +197,69 @@ class AlarmService : Service() {
             // the alarm would silently fail; stop cleanly and log the reason.
             Log.e("AlarmService", "startForeground failed, alarm cannot run", e)
             stopSelf()
-            return START_NOT_STICKY
+            throw IllegalStateException("startForeground failed")
         }
         handler.removeCallbacks(autoStop)
-        // A Smart Wake ramp must stay alive until the main alarm replaces it,
-        // otherwise a 30-minute window would go silent after 15 minutes.
-        val ringLimit = MAX_RING_MS + if (startFull) 0L else (rampTotalMsOverride ?: 0L)
-        handler.postDelayed(autoStop, ringLimit)
+        handler.postDelayed(autoStop, ringLimitMs)
         requestAudioFocus()
         val fallback = startPlayback(model, startFull)
-        if (fallback) {
-            // The selected file disappeared. The alarm still rings with the
-            // bundled fallback; updating the same foreground notification
-            // explains what happened (and needs no extra notification grant).
-            runCatching {
-                startForeground(
-                    NotificationHelper.ALARM_NOTIFICATION_ID,
-                    NotificationHelper.alarmNotification(
-                        this,
-                        model,
-                        alarmVolumeMuted,
-                        fullScreen = startFull,
-                        soundFallback = true,
-                    ),
-                )
-            }
-        }
-        acquireWakeLock()
-        return START_NOT_STICKY
+        lastFallbackUsed = fallback
+        return fallback
+    }
+
+    /**
+     * Starts the user-initiated «Проверить будильник» check: a synthetic alarm
+     * with a short ramp and an automatic stop, using the very same playback
+     * logic as a real alarm. It never writes to the database and never touches
+     * schedule revisions or the sleep history.
+     */
+    private fun handleAlarmTest(intent: Intent) {
+        isTestRunning = true
+        testStartedAtMs = SystemClock.elapsedRealtime()
+        val testAlarm = Alarm(
+            id = -1L,
+            hour = intent.getIntExtra("testHour", 7),
+            minute = intent.getIntExtra("testMinute", 0),
+            label = intent.getStringExtra("testLabel") ?: "Проверка будильника",
+            soundKey = intent.getStringExtra("testSoundKey") ?: "dawn_light",
+            volume = intent.getFloatExtra("testVolume", 0.9f),
+            louder = intent.getBooleanExtra("testLouder", false),
+            fallbackSoundKey = intent.getStringExtra("testFallbackSoundKey") ?: BuiltInAlarmSounds.DEFAULT_KEY,
+            gradual = intent.getBooleanExtra("testGradual", true),
+            windowMinutes = intent.getIntExtra("testWindowMinutes", 10),
+            enabled = true,
+            repeatWeekly = false,
+            snoozeMinutes = 10,
+            scheduleRevision = 0L,
+        )
+        rampTotalMsOverride = intent.getLongExtra("rampMs", 10_000L).takeIf { it > 0 }
+        val fallback = startAlarmSession(
+            testAlarm,
+            startFull = false,
+            ringLimitMs = 10_000L,
+        )
+        lastFallbackUsed = fallback
+    }
+
+    private fun finishTest() {
+        if (!isTestRunning) return
+        isTestRunning = false
+        val controller = playback
+        val finalPhase = controller?.phase
+        testListener?.invoke(
+            AlarmTestResult(
+                startedAtMs = testStartedAtMs,
+                endedAtMs = SystemClock.elapsedRealtime(),
+                started = finalPhase != AlarmPlaybackController.Phase.STOPPED &&
+                    finalPhase != AlarmPlaybackController.Phase.IDLE,
+                fallbackUsed = lastFallbackUsed,
+                playedSoundKey = alarm?.soundKey,
+                playedFallbackSoundKey = if (lastFallbackUsed) alarm?.fallbackSoundKey else null,
+                audioFocusAcquired = lastFocusAcquired,
+                loudnessApplied = lastLoudnessApplied,
+                error = null,
+            ),
+        )
     }
 
     /** Returns true when the requested melody was unavailable and a fallback played. */
@@ -188,11 +273,11 @@ class AlarmService : Service() {
         releaseEnhancer()
         rampTicks = 0
         val ref = AlarmSoundRef.decode(model.soundKey)
-        val opened = runCatching { AlarmAudioFactory.open(this, ref, model.louder) }
+        val opened = runCatching { AlarmAudioFactory.open(this, ref, model.louder, AlarmSoundRef.app(model.fallbackSoundKey)) }
             .onFailure { Log.e("AlarmService", "Cannot open melody ${ref.storageValue}", it) }
             .getOrNull()
         if (opened == null) {
-            Log.e("AlarmService", "No playable melody at all; alarm is silent")
+            Log.e("AlarmService", "No playable melody at all (primary ${ref.storageValue}, fallback ${model.fallbackSoundKey}); alarm is silent")
             return false
         }
         val created = opened.player
@@ -221,6 +306,7 @@ class AlarmService : Service() {
                     startFull = startFull,
                 ),
             )
+            lastPlaybackStarted = true
             Log.d(
                 "AlarmService",
                 "MediaPlayer started: isPlaying=${created.isPlaying} startFull=$startFull " +

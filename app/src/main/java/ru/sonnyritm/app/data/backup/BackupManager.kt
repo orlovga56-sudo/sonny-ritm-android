@@ -157,6 +157,7 @@ class BackupManager(
             alarmDefaultSoundKey = file.settings.alarmDefaultSoundKey,
             alarmDefaultVolume = file.settings.alarmDefaultVolume.coerceIn(0f, 1f),
             alarmDefaultLouder = file.settings.alarmDefaultLouder,
+            alarmDefaultFallbackSoundKey = file.settings.alarmDefaultFallbackSoundKey,
             // manualSleepStartedAt is deliberately preserved: an old backup must
             // not resume an in-progress manual sleep and produce an implausibly
             // long record.
@@ -391,6 +392,7 @@ private fun Alarm.toBackup() = BackupAlarm(
     soundKey = soundKey,
     volume = volume,
     louder = louder,
+    fallbackSoundKey = fallbackSoundKey,
     gradual = gradual,
     windowMinutes = windowMinutes,
     enabled = enabled,
@@ -407,6 +409,7 @@ private fun BackupAlarm.toDomain() = Alarm(
     soundKey = soundKey,
     volume = volume,
     louder = louder,
+    fallbackSoundKey = fallbackSoundKey,
     gradual = gradual,
     windowMinutes = windowMinutes,
     enabled = enabled,
@@ -430,6 +433,7 @@ private fun UserSettings.toBackup() = BackupSettings(
     alarmDefaultSoundKey = alarmDefaultSoundKey,
     alarmDefaultVolume = alarmDefaultVolume,
     alarmDefaultLouder = alarmDefaultLouder,
+    alarmDefaultFallbackSoundKey = alarmDefaultFallbackSoundKey,
 )
 
 private fun BackupSettings.toDomain() = UserSettings(
@@ -443,4 +447,5 @@ private fun BackupSettings.toDomain() = UserSettings(
     alarmDefaultSoundKey = alarmDefaultSoundKey,
     alarmDefaultVolume = alarmDefaultVolume,
     alarmDefaultLouder = alarmDefaultLouder,
+    alarmDefaultFallbackSoundKey = alarmDefaultFallbackSoundKey,
 )

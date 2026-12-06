@@ -49,6 +49,7 @@ data class BackupAlarm(
     val soundKey: String = "dawn_light",
     val volume: Float = 0.9f,
     val louder: Boolean = false,
+    val fallbackSoundKey: String = "dawn_light",
     val gradual: Boolean = true,
     val windowMinutes: Int = 0,
     val enabled: Boolean = true,
@@ -76,6 +77,7 @@ data class BackupSettings(
     val alarmDefaultSoundKey: String = "dawn_light",
     val alarmDefaultVolume: Float = 0.9f,
     val alarmDefaultLouder: Boolean = false,
+    val alarmDefaultFallbackSoundKey: String = "dawn_light",
     // `UserSettings.manualSleepStartedAt` is intentionally not backed up: it is
     // a transient "sleep started" marker. Restoring an old value could create
     // an implausibly long manual sleep, so the current value is left untouched.

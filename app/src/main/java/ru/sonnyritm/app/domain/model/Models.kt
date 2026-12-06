@@ -72,6 +72,8 @@ data class Alarm(
     val volume: Float = 0.9f,
     /** Optional +6 dB loudness enhancement; never raises the system volume. */
     val louder: Boolean = false,
+    /** Built-in melody that plays when the primary melody is unavailable. */
+    val fallbackSoundKey: String = BuiltInAlarmSounds.DEFAULT_KEY,
     val gradual: Boolean = true,
     val windowMinutes: Int = 0,
     val enabled: Boolean = true,
@@ -123,6 +125,13 @@ data class UserSettings(
     val alarmDefaultSoundKey: String = BuiltInAlarmSounds.DEFAULT_KEY,
     val alarmDefaultVolume: Float = 0.9f,
     val alarmDefaultLouder: Boolean = false,
+    /** Built-in fallback melody used when an alarm's primary melody is missing. */
+    val alarmDefaultFallbackSoundKey: String = BuiltInAlarmSounds.DEFAULT_KEY,
+    // Personal sleep preparation plan (not a medical recommendation).
+    val sleepPlanDesiredMinutes: Int = 480,
+    val sleepPlanBedtimeMinutes: Int? = null,
+    val eveningReminderEnabled: Boolean = false,
+    val eveningReminderMinutesBeforeSleep: Int = 10,
 )
 
 enum class HealthAvailability { AVAILABLE, UPDATE_REQUIRED, NOT_INSTALLED, ERROR }

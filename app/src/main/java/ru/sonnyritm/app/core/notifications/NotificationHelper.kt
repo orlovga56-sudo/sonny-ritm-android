@@ -156,4 +156,32 @@ object NotificationHelper {
             NotificationManagerCompat.from(context).notify(SUMMARY_NOTIFICATION_ID, notification)
         }
     }
+
+    fun sleepPlanReminder(context: Context, title: String, text: String) {
+        ensureChannels(context)
+        val pi = PendingIntent.getActivity(
+            context,
+            8100,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, SLEEP_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        val canNotify = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.POST_NOTIFICATIONS,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        if (canNotify) {
+            NotificationManagerCompat.from(context).notify(SLEEP_REMINDER_NOTIFICATION_ID, notification)
+        }
+    }
+
+    const val SLEEP_REMINDER_NOTIFICATION_ID = 7003
 }

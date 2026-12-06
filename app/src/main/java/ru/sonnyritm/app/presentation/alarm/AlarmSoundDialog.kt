@@ -80,11 +80,13 @@ fun AlarmSoundDialog(
     initialLouder: Boolean,
     title: String = "Звук будильника",
     initialTestMode: Boolean = false,
+    initialFallbackSoundKey: String = BuiltInAlarmSounds.DEFAULT_KEY,
     onDismiss: () -> Unit,
-    onConfirm: (soundKey: String, volume: Float, louder: Boolean) -> Unit,
+    onConfirm: (soundKey: String, fallbackSoundKey: String, volume: Float, louder: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     var soundKey by remember { mutableStateOf(initialSoundKey) }
+    var fallbackSoundKey by remember { mutableStateOf(initialFallbackSoundKey) }
     var volume by remember { mutableStateOf(initialVolume.coerceIn(0f, 1f)) }
     var louder by remember { mutableStateOf(initialLouder) }
     var tab by remember { mutableStateOf(SoundTab.APP) }
@@ -116,7 +118,13 @@ fun AlarmSoundDialog(
         val rampMs = if (testMode) 12_000L else 0L
         val autoStopMs = if (testMode) 12_000L else 20_000L
         status = when (val result = preview.play(ref, volume, louder, { playing = null }, startFrom = startLevel, rampMs = rampMs, autoStopMs = autoStopMs)) {
-            PreviewResult.Started -> null
+            PreviewResult.Started -> {
+                if (louder && !preview.loudnessApplied) {
+                    "Устройство не поддерживает усиление громкости (LoudnessEnhancer); мелодия проиграссуется в обычной громкости."
+                } else {
+                    null
+                }
+            }
             PreviewResult.Stopped -> null
             is PreviewResult.StartedWithFallback -> result.message
             is PreviewResult.Failed -> result.message
@@ -126,10 +134,14 @@ fun AlarmSoundDialog(
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            rememberUserSound(context, uri)
+            val granted = rememberUserSound(context, uri)
             select(AlarmSoundRef.user(uri.toString()))
             tab = SoundTab.USER
-            status = "Музыка выбрана. Доступ сохранён, если это поддерживает ваш файловый менеджер."
+            status = if (granted) {
+                "Музыка выбрана и доступ сохранён. Файл должен оставаться на устройстве."
+            } else {
+                "Музыка выбрана, но постоянный доступ не удалось сохранить. Файл может стать недоступным после перезагрузки — выберите запасную мелодию."
+            }
         }
     }
     val systemPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -280,6 +292,25 @@ fun AlarmSoundDialog(
                     )
                 }
 
+                Text("Резервная мелодия", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Text(
+                    "Проигрывается, если выбранная основная мелодия недоступна (файл удалён, доступ потерян).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    BuiltInAlarmSounds.all.forEach { sound ->
+                        SoundRow(
+                            title = sound.title,
+                            subtitle = "${BuiltInAlarmSounds.characterTitle(sound.character)} · ${sound.description}",
+                            selected = fallbackSoundKey == sound.key,
+                            playing = playing == AlarmSoundRef.app(sound.key).storageValue,
+                            onSelect = { fallbackSoundKey = sound.key },
+                            onPreview = { previewSound(AlarmSoundRef.app(sound.key)) },
+                        )
+                    }
+                }
+
                 val warning = systemVolume.warning
                 if (warning != null) {
                     Text(warning, style = MaterialTheme.typography.bodySmall, color = Orange)
@@ -295,7 +326,7 @@ fun AlarmSoundDialog(
         confirmButton = {
             TextButton(onClick = {
                 stopPreview()
-                onConfirm(soundKey, volume, louder)
+                onConfirm(soundKey, fallbackSoundKey, volume, louder)
             }) { Text("Сохранить") }
         },
         dismissButton = {
@@ -379,13 +410,11 @@ private fun SoundRow(
  * supported by every provider, so a failure is logged and the temporary grant
  * still works for the current session; the UI explains the limitation.
  */
-private fun rememberUserSound(context: android.content.Context, uri: Uri) {
-    runCatching {
+private fun rememberUserSound(context: android.content.Context, uri: Uri): Boolean {
+    return runCatching {
         context.contentResolver.takePersistableUriPermission(
             uri,
             Intent.FLAG_GRANT_READ_URI_PERMISSION,
         )
-    }.onFailure {
-        Log.w("AlarmSoundDialog", "Persistable URI grant is not available for $uri", it)
-    }
+    }.isSuccess
 }

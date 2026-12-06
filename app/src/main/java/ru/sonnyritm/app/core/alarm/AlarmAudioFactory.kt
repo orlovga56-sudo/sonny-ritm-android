@@ -77,7 +77,15 @@ object AlarmAudioFactory {
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
 
-    fun open(context: Context, requested: AlarmSoundRef, louder: Boolean): OpenedAlarmAudio {
+    fun open(
+        context: Context,
+        requested: AlarmSoundRef,
+        louder: Boolean,
+        fallback: AlarmSoundRef = AlarmSoundRef.app(BuiltInAlarmSounds.DEFAULT_KEY),
+    ): OpenedAlarmAudio {
+        val fallbackRef = AlarmSoundRef.app(
+            BuiltInAlarmSounds.find(fallback.identifier)?.key ?: BuiltInAlarmSounds.DEFAULT_KEY,
+        )
         val direct = runCatching { createPlayer(context, requested) }
         if (direct.isSuccess) {
             val player = direct.getOrThrow()
@@ -92,16 +100,19 @@ object AlarmAudioFactory {
         if (requested.source == AlarmSoundSource.APP && requested.identifier == BuiltInAlarmSounds.DEFAULT_KEY) {
             throw AlarmSoundUnavailableException("Встроенная мелодия недоступна.", direct.exceptionOrNull())
         }
-        Log.w(TAG, "Melody ${requested.storageValue} is unavailable, falling back to the default", direct.exceptionOrNull())
-        val fallback = AlarmSoundRef.app(BuiltInAlarmSounds.DEFAULT_KEY)
-        val player = runCatching { createPlayer(context, fallback) }.getOrElse { error ->
+        Log.w(
+            TAG,
+            "Melody ${requested.storageValue} is unavailable, falling back to ${fallbackRef.storageValue}",
+            direct.exceptionOrNull(),
+        )
+        val player = runCatching { createPlayer(context, fallbackRef) }.getOrElse { error ->
             throw AlarmSoundUnavailableException("Не удалось открыть мелодию будильника.", error)
         }
         return OpenedAlarmAudio(
             player = player,
             enhancer = attachLoudness(player, louder),
             requested = requested,
-            played = fallback,
+            played = fallbackRef,
             fallbackUsed = true,
         )
     }
@@ -144,7 +155,8 @@ object AlarmAudioFactory {
     /**
      * LoudnessEnhancer is not available on every device/ROM. A failure is
      * logged and simply means the ringtone plays at its normal level; it never
-     * blocks the alarm.
+     * blocks the alarm. Returns true when the enhancer could be attached for
+     * the requested gain, which the UI uses for honest diagnostics.
      */
     fun attachLoudness(player: MediaPlayer, louder: Boolean): LoudnessEnhancer? {
         val gain = LoudnessPolicy.gainMb(louder)
@@ -158,6 +170,9 @@ object AlarmAudioFactory {
             Log.w(TAG, "LoudnessEnhancer is not available; keeping normal loudness", it)
         }.getOrNull()
     }
+
+    /** True when the platform LoudnessEnhancer can be attached to this player. */
+    fun loudnessEnhancerAvailable(player: MediaPlayer): Boolean = attachLoudness(player, true) != null
 
     /** Cheap pre-flight check used by the UI before offering a melody. */
     fun isAvailable(context: Context, ref: AlarmSoundRef): Boolean = runCatching {

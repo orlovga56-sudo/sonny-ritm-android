@@ -1,6 +1,10 @@
 package ru.sonnyritm.app.core.alarm
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -34,6 +38,8 @@ class AlarmPreviewPlayer(
     private var audio: OpenedAlarmAudio? = null
     private var onStopped: (() -> Unit)? = null
     private var rampStep: Runnable? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    @Volatile var loudnessApplied: Boolean = true
 
     var playingKey: String? = null
         private set
@@ -72,6 +78,7 @@ class AlarmPreviewPlayer(
             }
         return try {
             opened.player.isLooping = false
+            loudnessApplied = opened.enhancer != null
             val startLevel = startFrom.coerceIn(0.05f, LoudnessPolicy.playerVolume(volume))
             opened.player.setVolume(startLevel, startLevel)
             if (rampMs > 0) {
@@ -100,6 +107,10 @@ class AlarmPreviewPlayer(
             this.onStopped = onStopped
             playingKey = ref.storageValue
             handler.postDelayed(autoStop, if (rampMs > 0) rampMs else autoStopMs)
+            val acquired = requestFocus()
+            if (!acquired) {
+                Log.w("AlarmPreviewPlayer", "Audio focus was not granted for preview of ${ref.storageValue}")
+            }
             if (opened.fallbackUsed) {
                 PreviewResult.StartedWithFallback(
                     "Выбранная мелодия недоступна, играет встроенная «Рассвет». Выберите другой звук.",
@@ -120,6 +131,7 @@ class AlarmPreviewPlayer(
         handler.removeCallbacks(autoStop)
         rampStep?.let { handler.removeCallbacks(it) }
         rampStep = null
+        abandonFocus()
         stopInternal(notify = false)
         onStopped = null
     }
@@ -142,5 +154,35 @@ class AlarmPreviewPlayer(
             runCatching { if (it.player.isPlaying) it.player.pause() }
             it.release()
         }
+    }
+
+    private fun abandonFocus() {
+        val request = audioFocusRequest
+        if (request != null) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            runCatching { am?.abandonAudioFocusRequest(request) }
+            audioFocusRequest = null
+        }
+    }
+
+    private fun requestFocus(): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attrs)
+            .setWillPauseWhenDucked(false)
+            .setOnAudioFocusChangeListener { change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS) {
+                    Log.w("AlarmPreviewPlayer", "Audio focus lost during preview; stopping preview")
+                    stopAndNotify()
+                }
+            }
+            .build()
+        val result = runCatching { am.requestAudioFocus(request) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        audioFocusRequest = if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) request else null
+        return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 }

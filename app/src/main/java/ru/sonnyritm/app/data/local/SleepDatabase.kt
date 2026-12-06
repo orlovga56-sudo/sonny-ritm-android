@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WellbeingEntity::class,
         BackupRestoreJournalEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class SleepDatabase : RoomDatabase() {
@@ -116,6 +116,17 @@ abstract class SleepDatabase : RoomDatabase() {
             }
         }
 
-        val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        /**
+         * Adds the built-in fallback melody used when the primary melody of an
+         * alarm is unavailable (deleted user file, lost permission, ...). The
+         * default keeps the historical behaviour: the bundled «Рассвет».
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `alarms` ADD COLUMN `fallbackSoundKey` TEXT NOT NULL DEFAULT 'dawn_light'")
+            }
+        }
+
+        val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
     }
 }

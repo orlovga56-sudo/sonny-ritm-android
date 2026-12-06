@@ -166,6 +166,46 @@ class BackupCodecTest {
     }
 
     @Test
+    fun `reserve melody fields survive a backup round trip`() {
+        val source = validFile().copy(
+            alarms = listOf(
+                BackupAlarm(
+                    hour = 7,
+                    minute = 30,
+                    label = "Подъём",
+                    daysMask = 1,
+                    soundKey = "user:content://media/external/audio/media/123",
+                    volume = 1f,
+                    louder = true,
+                    fallbackSoundKey = "morning_bells",
+                )
+            ),
+            settings = BackupSettings(
+                displayName = "Тест",
+                sleepLatencyMinutes = 15,
+                alarmDefaultSoundKey = "system:content://settings/system/alarm_alert",
+                alarmDefaultFallbackSoundKey = "soft_rain",
+            ),
+        )
+        val result = BackupCodec.decode(BackupCodec.encode(source))
+        assertTrue(result is BackupDecodeResult.Success)
+        val file = (result as BackupDecodeResult.Success).file
+        assertEquals("morning_bells", file.alarms.single().fallbackSoundKey)
+        assertTrue(file.alarms.single().louder)
+        assertEquals("soft_rain", file.settings.alarmDefaultFallbackSoundKey)
+    }
+
+    @Test
+    fun `version one backups fall back to the bundled reserve melody`() {
+        val file = validFile().copy(version = 1)
+        val result = BackupCodec.decode(BackupCodec.encode(file))
+        assertTrue(result is BackupDecodeResult.Success)
+        val restored = (result as BackupDecodeResult.Success).file
+        assertEquals("dawn_light", restored.alarms.single().fallbackSoundKey)
+        assertEquals("dawn_light", restored.settings.alarmDefaultFallbackSoundKey)
+    }
+
+    @Test
     fun `unknown fields are ignored for forward compatibility`() {
         val text = BackupCodec.encode(validFile())
         val withExtra = text.dropLast(1) + ",\"futureField\": {\"x\": 1}}"

@@ -28,6 +28,8 @@ import ru.sonnyritm.app.core.design.SecondaryButton
 import ru.sonnyritm.app.core.design.TextPrimary
 import ru.sonnyritm.app.core.design.TextSecondary
 import ru.sonnyritm.app.core.design.Violet
+import ru.sonnyritm.app.domain.model.AlarmSoundSource
+import ru.sonnyritm.app.domain.model.BuiltInAlarmSounds
 import ru.sonnyritm.app.domain.model.AlarmSoundRef
 import ru.sonnyritm.app.presentation.alarm.AlarmSoundDialog
 import ru.sonnyritm.app.presentation.alarm.alarmSoundSourceTitle
@@ -43,7 +45,8 @@ fun AlarmSoundDefaultsCard(
     soundKey: String,
     volume: Float,
     louder: Boolean,
-    onSave: (soundKey: String, volume: Float, louder: Boolean) -> Unit,
+    fallbackSoundKey: String = BuiltInAlarmSounds.DEFAULT_KEY,
+    onSave: (soundKey: String, fallbackSoundKey: String, volume: Float, louder: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     var showDialog by remember { mutableStateOf(false) }
@@ -97,11 +100,12 @@ fun AlarmSoundDefaultsCard(
             initialSoundKey = soundKey,
             initialVolume = volume,
             initialLouder = louder,
+            initialFallbackSoundKey = fallbackSoundKey,
             title = "Мелодия по умолчанию",
             onDismiss = { showDialog = false },
-            onConfirm = { key, selectedVolume, selectedLouder ->
+            onConfirm = { key, fallbackKey, selectedVolume, selectedLouder ->
                 showDialog = false
-                onSave(key, selectedVolume, selectedLouder)
+                onSave(key, fallbackKey, selectedVolume, selectedLouder)
             },
         )
     }

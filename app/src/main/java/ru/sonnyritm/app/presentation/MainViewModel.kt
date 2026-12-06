@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.sonnyritm.app.SleepRhythmApp
 import ru.sonnyritm.app.core.alarm.AlarmService
+import ru.sonnyritm.app.core.alarm.SleepReminder
 import ru.sonnyritm.app.core.permissions.PermissionHelper
 import ru.sonnyritm.app.core.permissions.PermissionState
 import ru.sonnyritm.app.domain.model.Alarm
@@ -20,6 +21,8 @@ import ru.sonnyritm.app.domain.model.HealthAvailability
 import ru.sonnyritm.app.domain.model.HealthImportStatus
 import ru.sonnyritm.app.domain.model.Recommendation
 import ru.sonnyritm.app.domain.model.SleepNight
+import ru.sonnyritm.app.domain.model.SleepPlan
+import ru.sonnyritm.app.domain.model.SleepPlanCalculator
 import ru.sonnyritm.app.domain.model.SleepStats
 import ru.sonnyritm.app.domain.model.UserSettings
 import ru.sonnyritm.app.domain.model.Wellbeing
@@ -29,6 +32,7 @@ import ru.sonnyritm.app.domain.usecase.SleepEditResult
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.TimeUnit
 
 data class AppUiState(
     val settings: UserSettings = UserSettings(),
@@ -112,13 +116,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshAlarms(alarms: List<Alarm>) {
         val now = Instant.now()
+        val next = alarms.filter { a -> a.enabled }
+            .mapNotNull { a -> AlarmMath.nextTrigger(a, now) }
+            .minOrNull()
         _ui.update {
             it.copy(
                 alarms = alarms,
-                nextAlarm = alarms.filter { a -> a.enabled }
-                    .mapNotNull { a -> AlarmMath.nextTrigger(a, now) }
-                    .minOrNull(),
+                nextAlarm = next,
             )
+        }
+        refreshEveningReminder()
+    }
+
+    /**
+     * Recalculates the evening reminder from the current sleep plan and the next
+     * enabled alarm. Runs whenever alarms change so a new wake time is reflected
+     * without a restart.
+     */
+    private fun refreshEveningReminder() {
+        val appContext = getApplication<Application>()
+        val settings = _ui.value.settings
+        val bedtime = _ui.value.nextAlarm
+            ?.let { SleepPlanCalculator.bedtime(it, settings.sleepPlanDesiredMinutes, settings.sleepPlanBedtimeMinutes) }
+        if (settings.eveningReminderEnabled && bedtime != null) {
+            val trigger = bedtime.toEpochMilli() - TimeUnit.MINUTES.toMillis(settings.eveningReminderMinutesBeforeSleep.toLong())
+            if (trigger > System.currentTimeMillis()) {
+                SleepReminder.schedule(context = appContext, atEpochMs = trigger)
+            } else {
+                SleepReminder.cancel(context = appContext)
+            }
+        } else {
+            SleepReminder.cancel(context = appContext)
         }
     }
 
@@ -195,6 +223,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun setAlarmDefaultFallback(soundKey: String) {
+        viewModelScope.launch {
+            container.settingsRepository.update { it.copy(alarmDefaultFallbackSoundKey = soundKey) }
+        }
+    }
+
+    /**
+     * Personal sleep preparation plan. The bedtime itself is derived from the
+     * next enabled alarm (or taken from the user override); this method only
+     * stores the plan values.
+     */
+    fun setSleepPlan(
+        desiredMinutes: Int,
+        bedtimeMinutes: Int?,
+        eveningReminderEnabled: Boolean,
+        eveningReminderMinutesBeforeSleep: Int,
+    ) {
+        viewModelScope.launch {
+            container.settingsRepository.update {
+                it.copy(
+                    sleepPlanDesiredMinutes = desiredMinutes.coerceIn(240, 600),
+                    sleepPlanBedtimeMinutes = bedtimeMinutes?.takeIf { it in 0..1439 },
+                    eveningReminderEnabled = eveningReminderEnabled,
+                    eveningReminderMinutesBeforeSleep = eveningReminderMinutesBeforeSleep.coerceIn(0, 120),
+                )
+            }
+        }
+        // Bedtime may shift with the new plan; reschedule the one-shot reminder.
+        refreshEveningReminder()
+    }
+
+    fun saveSleepPlan(plan: SleepPlan) {
+        setSleepPlan(
+            desiredMinutes = plan.desiredSleepMinutes,
+            bedtimeMinutes = plan.bedtimeMinutes,
+            eveningReminderEnabled = plan.eveningReminderEnabled,
+            eveningReminderMinutesBeforeSleep = plan.eveningReminderMinutesBeforeSleep,
+        )
     }
 
     fun startManualSleep() {
