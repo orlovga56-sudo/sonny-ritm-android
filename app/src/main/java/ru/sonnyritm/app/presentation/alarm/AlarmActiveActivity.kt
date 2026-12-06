@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.RepeatMode
@@ -47,8 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.app.NotificationManagerCompat
-import ru.sonnyritm.app.core.alarm.AlarmScheduler
+import ru.sonnyritm.app.MainActivity
+import ru.sonnyritm.app.core.alarm.AlarmActionReceiver
 import ru.sonnyritm.app.core.alarm.AlarmService
 import ru.sonnyritm.app.core.design.DeepNavy
 import ru.sonnyritm.app.core.design.Orange
@@ -56,11 +57,14 @@ import ru.sonnyritm.app.core.design.SleepRhythmTheme
 import ru.sonnyritm.app.core.design.TextPrimary
 import ru.sonnyritm.app.core.design.TextSecondary
 import ru.sonnyritm.app.core.design.Violet
-import ru.sonnyritm.app.core.notifications.NotificationHelper
-import ru.sonnyritm.app.domain.model.Alarm
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
+/**
+ * Full-screen alarm screen. It is opened by the ringing service's full-screen
+ * intent, but the very same PendingIntent is also the `setAlarmClock` show
+ * intent: the user can tap the status-bar alarm icon hours before the alarm
+ * fires. The screen therefore never starts playback itself; it only renders a
+ * session that [AlarmService] already runs for this exact alarm.
+ */
 class AlarmActiveActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,36 +80,24 @@ class AlarmActiveActivity : ComponentActivity() {
         }
         (getSystemService(KEYGUARD_SERVICE) as? KeyguardManager)?.requestDismissKeyguard(this, null)
 
-        val alarmId = intent.getLongExtra("alarmId", -1)
+        val alarmId = intent.getLongExtra("alarmId", -1L)
         val label = intent.getStringExtra("label") ?: "Подъём"
-        val soundKey = intent.getStringExtra("soundKey") ?: "dawn_light"
-        val volume = intent.getFloatExtra("volume", 0.9f)
-        val louder = intent.getBooleanExtra("louder", false)
-        val gradual = intent.getBooleanExtra("gradual", true)
+        val hour = intent.getIntExtra("hour", 0)
+        val minute = intent.getIntExtra("minute", 0)
         val snoozeMinutes = intent.getIntExtra("snoozeMinutes", 10)
-        val hour = intent.getIntExtra("hour", LocalTime.now().hour)
-        val minute = intent.getIntExtra("minute", LocalTime.now().minute)
-        val wakeMinutes = intent.getIntExtra("wakeMinutes", 0)
         val scheduleRevision = intent.getLongExtra("scheduleRevision", -1L)
-        val startAlarmFull = intent.getBooleanExtra("startFull", true)
+        // Only the main alarm may be snoozed from here; snoozing a Smart Wake
+        // ramp would leave the main alarm scheduled and ring twice.
+        val mainAlarm = intent.getBooleanExtra("startFull", true)
 
-        if (!AlarmService.isRunning) {
-            val service = Intent(this, AlarmService::class.java).apply {
-                action = AlarmService.ACTION_START
-                putExtra("alarmId", alarmId)
-                putExtra("label", label)
-                putExtra("soundKey", soundKey)
-                putExtra("volume", volume)
-                putExtra("louder", louder)
-                putExtra("gradual", gradual)
-                putExtra("hour", hour)
-                putExtra("minute", minute)
-                putExtra("wakeMinutes", wakeMinutes)
-                putExtra("snoozeMinutes", snoozeMinutes)
-                putExtra("scheduleRevision", scheduleRevision)
-                putExtra("startFull", startAlarmFull)
-            }
-            startForegroundService(service)
+        if (!isRingingSession(alarmId)) {
+            // Not a fire: open the app instead of starting the alarm.
+            Log.w(TAG, "Opened without a ringing session for alarm $alarmId; opening the app instead")
+            startActivity(
+                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            )
+            finish()
+            return
         }
 
         setContent {
@@ -115,33 +107,38 @@ class AlarmActiveActivity : ComponentActivity() {
                     hour = hour,
                     minute = minute,
                     snoozeMinutes = snoozeMinutes,
+                    canSnooze = mainAlarm,
                     onStop = {
-                        stopService(Intent(this, AlarmService::class.java))
-                        NotificationManagerCompat.from(this).cancel(NotificationHelper.ALARM_NOTIFICATION_ID)
+                        sendBroadcast(
+                            Intent(this, AlarmActionReceiver::class.java)
+                                .setAction(AlarmActionReceiver.ACTION_STOP)
+                                .putExtra("alarmId", alarmId),
+                        )
                         finishAndRemoveTask()
                     },
                     onSnooze = {
-                        val alarm = Alarm(
-                            id = alarmId,
-                            hour = hour,
-                            minute = minute,
-                            label = label,
-                            soundKey = soundKey,
-                            volume = volume,
-                            louder = louder,
-                            gradual = gradual,
-                            windowMinutes = wakeMinutes,
-                            snoozeMinutes = snoozeMinutes,
-                            scheduleRevision = scheduleRevision,
+                        // The receiver re-reads the alarm from Room and checks
+                        // the revision, so a stale screen can never snooze an
+                        // edited or deleted alarm.
+                        sendBroadcast(
+                            Intent(this, AlarmActionReceiver::class.java)
+                                .setAction(AlarmActionReceiver.ACTION_SNOOZE)
+                                .putExtra("alarmId", alarmId)
+                                .putExtra("snoozeMinutes", snoozeMinutes)
+                                .putExtra("scheduleRevision", scheduleRevision),
                         )
-                        AlarmScheduler(this).scheduleSnooze(alarm, snoozeMinutes)
-                        stopService(Intent(this, AlarmService::class.java))
-                        NotificationManagerCompat.from(this).cancel(NotificationHelper.ALARM_NOTIFICATION_ID)
                         finishAndRemoveTask()
                     },
                 )
             }
         }
+    }
+
+    private fun isRingingSession(alarmId: Long): Boolean =
+        alarmId > 0L && AlarmService.isRunning && AlarmService.currentAlarmId == alarmId
+
+    private companion object {
+        const val TAG = "AlarmActiveActivity"
     }
 }
 
@@ -151,6 +148,7 @@ private fun AlarmActiveScreen(
     hour: Int,
     minute: Int,
     snoozeMinutes: Int,
+    canSnooze: Boolean,
     onStop: () -> Unit,
     onSnooze: () -> Unit,
 ) {
@@ -221,7 +219,8 @@ private fun AlarmActiveScreen(
                 Text("Время подъёма", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Звук начнёт звучать тихо и постепенно станет громче",
+                    if (canSnooze) "Звук начнёт звучать тихо и постепенно станет громче"
+                    else "Тихое пробуждение уже идёт · основной будильник прозвенит в своё время",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     textAlign = TextAlign.Center,
@@ -237,17 +236,19 @@ private fun AlarmActiveScreen(
                 ) {
                     Icon(Icons.Rounded.StopCircle, null)
                     Spacer(Modifier.size(8.dp))
-                    Text("Выключить", style = MaterialTheme.typography.titleMedium)
+                    Text(if (canSnooze) "Выключить" else "Остановить звук", style = MaterialTheme.typography.titleMedium)
                 }
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = onSnooze,
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                    shape = RoundedCornerShape(22.dp),
-                ) {
-                    Icon(Icons.Rounded.Snooze, null, tint = Violet)
-                    Spacer(Modifier.size(8.dp))
-                    Text("Отложить на $snoozeMinutes мин", color = TextPrimary)
+                if (canSnooze) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onSnooze,
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        shape = RoundedCornerShape(22.dp),
+                    ) {
+                        Icon(Icons.Rounded.Snooze, null, tint = Violet)
+                        Spacer(Modifier.size(8.dp))
+                        Text("Отложить на $snoozeMinutes мин", color = TextPrimary)
+                    }
                 }
             }
         }

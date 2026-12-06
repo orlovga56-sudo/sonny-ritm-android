@@ -1,6 +1,7 @@
 package ru.sonnyritm.app.presentation.alarm
 
 import android.content.Intent
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +50,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import ru.sonnyritm.app.core.alarm.AlarmService
+import ru.sonnyritm.app.core.alarm.AlarmTestEvaluator
+import ru.sonnyritm.app.core.alarm.AlarmTestPhase
+import ru.sonnyritm.app.core.alarm.AlarmTestStateHolder
 import ru.sonnyritm.app.core.design.AppBackground
 import ru.sonnyritm.app.core.design.EmptyState
 import ru.sonnyritm.app.core.design.GlassCard
@@ -258,9 +265,28 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
     var gradual by remember { mutableStateOf(initial.gradual) }
     var window by remember { mutableStateOf(initial.windowMinutes) }
     var testMode by remember { mutableStateOf(false) }
-    var isTesting by remember { mutableStateOf(false) }
-    var testCountdown by remember { mutableStateOf(10_000L) }
-    var testResult by remember { mutableStateOf<AlarmService.AlarmTestResult?>(null) }
+    // The self-check state lives in the service, not in this composable: an
+    // Activity recreation or a late result can never be lost or duplicated.
+    val testState by AlarmService.testState.collectAsStateWithLifecycle()
+    var testStarting by remember { mutableStateOf(false) }
+    var testStartError by remember { mutableStateOf<String?>(null) }
+    // The service publishes COUNTDOWN within one main-loop pass. If nothing
+    // arrives, the start was refused and the button must not stay disabled.
+    LaunchedEffect(testStarting, testState.isRunning) {
+        if (!testStarting) return@LaunchedEffect
+        if (testState.isRunning) {
+            testStarting = false
+            return@LaunchedEffect
+        }
+        delay(3_000)
+        // A result that arrived without a COUNTDOWN phase (for example "a real
+        // alarm is ringing") is shown as the result; only total silence is an error.
+        if (testStarting && !testState.isRunning && testState.result == null) {
+            testStarting = false
+            testStartError = "Не удалось запустить проверку: служба будильника не ответила."
+        }
+    }
+    val testBusy = testStarting || testState.isRunning
     var repeat by remember { mutableStateOf(initial.repeatWeekly) }
     var snooze by remember { mutableStateOf(initial.snoozeMinutes) }
     var valid by remember { mutableStateOf(true) }
@@ -271,7 +297,12 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
     val soundWarning = remember(sound) { alarmSoundUnavailableMessage(context, sound) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            // A result the user has seen is cleared; a running check is not
+            // interrupted and shows up again when the dialog is reopened.
+            AlarmTestStateHolder.acknowledgeResult()
+            onDismiss()
+        },
         title = { Text(if (initial.id == 0L) "Новый будильник" else "Настроить будильник") },
         text = {
             Column(
@@ -351,55 +382,74 @@ private fun AlarmEditDialog(initial: Alarm, onDismiss: () -> Unit, onSave: (Alar
                             color = TextSecondary,
                         )
                     }
-                    SecondaryButton("Запустить проверку", Modifier.fillMaxWidth()) {
-                        isTesting = true
-                        testCountdown = 10_000L
-                        testResult = null
-                        AlarmService.testListener = { result ->
-                            testResult = result
-                            isTesting = false
+                    SecondaryButton("Запустить проверку", Modifier.fillMaxWidth(), enabled = !testBusy) {
+                        testStartError = null
+                        val launched = runCatching {
+                            context.startService(
+                                Intent(context, AlarmService::class.java).apply {
+                                    action = AlarmService.ACTION_TEST_ALARM
+                                    putExtra("testSoundKey", sound)
+                                    putExtra("testFallbackSoundKey", fallback)
+                                    putExtra("testVolume", volume)
+                                    putExtra("testLouder", louder)
+                                    putExtra("testGradual", true)
+                                    putExtra("testWindowMinutes", 10)
+                                },
+                            )
+                        }.onFailure {
+                            Log.w("AlarmScreen", "Self-check start refused", it)
+                        }.getOrNull()
+                        if (launched != null) {
+                            testStarting = true
+                        } else {
+                            testStartError = "Не удалось запустить проверку: система отклонила запуск службы."
                         }
-                        AlarmService.testProgressListener = { remaining ->
-                            testCountdown = remaining
-                        }
-                        context.startService(
-                            Intent(context, AlarmService::class.java).apply {
-                                action = AlarmService.ACTION_TEST_ALARM
-                                putExtra("testSoundKey", sound)
-                                putExtra("testFallbackSoundKey", fallback)
-                                putExtra("testVolume", volume)
-                                putExtra("testLouder", louder)
-                                putExtra("testGradual", true)
-                                putExtra("testWindowMinutes", 10)
-                                putExtra("rampMs", 10_000L)
-                            },
-                        )
                     }
                 }
-                if (isTesting) {
-                    Text(
-                        "Проверка запустится через ${testCountdown / 1000} с",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                    )
-                    TextButton(onClick = {
-                        AlarmService.testListener = null
-                        AlarmService.testProgressListener = null
-                        context.startService(
-                            Intent(context, AlarmService::class.java).apply {
-                                action = AlarmService.ACTION_CANCEL_TEST
-                            },
+                when (testState.phase) {
+                    AlarmTestPhase.COUNTDOWN -> {
+                        Text(
+                            "Проверка запустится через ${(testState.countdownRemainingMs + 999) / 1000} с",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
                         )
-                    }) {
-                        Text("Отменить проверку")
+                        TextButton(onClick = {
+                            context.startService(
+                                Intent(context, AlarmService::class.java).apply {
+                                    action = AlarmService.ACTION_CANCEL_TEST
+                                },
+                            )
+                        }) {
+                            Text("Отменить проверку")
+                        }
                     }
+                    AlarmTestPhase.PLAYING -> {
+                        Text(
+                            "Идёт проверка звука… Она остановится сама через несколько секунд.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                        )
+                        TextButton(onClick = {
+                            context.startService(
+                                Intent(context, AlarmService::class.java).apply {
+                                    action = AlarmService.ACTION_CANCEL_TEST
+                                },
+                            )
+                        }) {
+                            Text("Остановить проверку")
+                        }
+                    }
+                    AlarmTestPhase.IDLE -> Unit
                 }
-                testResult?.let { result ->
+                testStartError?.let { error ->
+                    Text(error, style = MaterialTheme.typography.bodySmall, color = Orange)
+                }
+                testState.result?.let { result ->
+                    val ok = result.error == null && result.started
                     Text(
-                        "Проверка завершена: звук запущен = ${result.started}, резерв = ${result.fallbackUsed}, " +
-                            "громкость усилена = ${result.loudnessApplied}, фокус получен = ${result.audioFocusAcquired}.",
+                        AlarmTestEvaluator.describe(result),
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
+                        color = if (ok) TextSecondary else Orange,
                     )
                 }
 

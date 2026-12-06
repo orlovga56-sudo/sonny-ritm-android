@@ -153,11 +153,13 @@ fun SecondaryButton(
     text: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     OutlinedButton(
         modifier = modifier.height(50.dp),
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),

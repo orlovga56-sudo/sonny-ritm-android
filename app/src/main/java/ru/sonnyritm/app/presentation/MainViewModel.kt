@@ -124,6 +124,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val next = alarms.filter { a -> a.enabled }
             .mapNotNull { a -> AlarmMath.nextTrigger(a, now) }
             .minOrNull()
+        // Kept outside the UI state so the reminder is planned from the alarm
+        // list that was just observed, never from a snapshot that lags one
+        // emission behind the alarm flow.
+        latestNextAlarm = next
         _ui.update {
             it.copy(
                 alarms = alarms,
@@ -133,6 +137,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshEveningReminder(_ui.value.settings)
     }
 
+    /** The next enabled alarm as last computed by [refreshAlarms]. */
+    private var latestNextAlarm: Instant? = null
+
     /**
      * Recalculates the evening reminder from the current sleep plan and the next
      * enabled alarm. Runs whenever alarms or settings change so a new wake time
@@ -141,7 +148,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun refreshEveningReminder(settings: UserSettings) {
         val appContext = getApplication<Application>()
-        val nextAlarm = _ui.value.nextAlarm
+        val nextAlarm = latestNextAlarm
         val plan = nextAlarm?.let { settings.sleepPlanFor(it) }
         if (settings.eveningReminderEnabled && nextAlarm != null && plan != null && plan.eveningReminderEnabled) {
             val bedtime = SleepPlanCalculator.bedtime(nextAlarm, plan.desiredSleepMinutes, plan.bedtimeMinutes)
@@ -351,8 +358,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // than the copy that came from the edit form.
             val outcome = container.alarmScheduler.schedule(saved)
             // If the user changed or disabled the alarm that is ringing right
-            // now, stop the old playback instead of leaving stale audio.
-            if (!saved.enabled || AlarmService.currentAlarmId == saved.id) stopAlarmPlayback()
+            // now, stop the old playback instead of leaving stale audio. A
+            // different ringing alarm is never touched.
+            stopPlaybackIfRinging(saved.id)
             _ui.update { it.copy(message = outcome.warning ?: "Будильник сохранён") }
         }
     }
@@ -361,7 +369,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.alarmScheduler.cancel(id)
             container.alarmRepository.deleteAlarm(id)
-            stopAlarmPlayback()
+            stopPlaybackIfRinging(id)
         }
     }
 
@@ -373,12 +381,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (outcome.warning != null) _ui.update { it.copy(message = outcome.warning) }
             } else {
                 container.alarmScheduler.cancel(alarm.id)
-                stopAlarmPlayback()
+                stopPlaybackIfRinging(alarm.id)
             }
         }
     }
 
-    private fun stopAlarmPlayback() {
+    /** Stops the service only when [alarmId] is the session that is ringing. */
+    private fun stopPlaybackIfRinging(alarmId: Long) {
+        if (AlarmService.currentAlarmId != alarmId) return
         val appContext = getApplication<Application>()
         appContext.stopService(Intent(appContext, AlarmService::class.java))
     }

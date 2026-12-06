@@ -18,6 +18,11 @@ object AlarmTestEvaluator {
     const val ERROR_CANCELLED = "Проверка отменена."
     const val ERROR_REAL_ALARM_FIRED = "Проверка отменена: сработал настоящий будильник."
     const val ERROR_NOT_STARTED = "Не удалось запустить звук проверки."
+    const val ERROR_FOREGROUND_REFUSED =
+        "Система не разрешила показать уведомление проверки, звук не запускался."
+    const val ERROR_SERVICE_STOPPED = "Проверка прервана: служба будильника была остановлена."
+    const val ERROR_MELODY_UNAVAILABLE =
+        "Не удалось открыть ни выбранную, ни резервную мелодию. Проверьте настройки звука."
 
     fun evaluate(
         playbackStarted: Boolean,
@@ -40,5 +45,30 @@ object AlarmTestEvaluator {
         if (error != null) return error
         if (evaluate(playbackStarted, finalPhase, null)) return null
         return ERROR_NOT_STARTED
+    }
+
+    /**
+     * Human-readable summary of a finished check. The UI shows this text
+     * verbatim, so it must explain both success and the concrete failure
+     * reason instead of exposing raw flags.
+     */
+    fun describe(result: AlarmTestResult): String {
+        result.error?.let { return it }
+        if (!result.started) return ERROR_NOT_STARTED
+        val parts = mutableListOf("звук воспроизводится")
+        parts += if (result.audioFocusAcquired) {
+            "аудиофокус получен"
+        } else {
+            "аудиофокус не получен — другие приложения могут звучать одновременно"
+        }
+        parts += if (result.loudnessApplied) {
+            "усиление «Громче» применено"
+        } else {
+            "усиление «Громче» не применено"
+        }
+        if (result.fallbackUsed) {
+            parts += "выбранная мелодия недоступна, играла резервная"
+        }
+        return "Проверка прошла: " + parts.joinToString(", ") + "."
     }
 }

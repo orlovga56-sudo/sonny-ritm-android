@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import ru.sonnyritm.app.SleepRhythmApp
+import ru.sonnyritm.app.core.notifications.NotificationHelper
 import ru.sonnyritm.app.domain.model.Alarm
 import ru.sonnyritm.app.domain.model.AlarmMath
 import java.time.Instant
@@ -96,7 +97,9 @@ class AlarmReceiver : BroadcastReceiver() {
             Log.w(TAG, "Snooze ignored: event revision $intentRevision is newer than alarm ${alarm.scheduleRevision}")
             return
         }
-        startAlarmService(context, alarm, startFull = true, rampMs = null)
+        if (!startAlarmService(context, alarm, startFull = true, rampMs = null)) {
+            NotificationHelper.alarmStartFailedNotification(context, alarm)
+        }
     }
 
     private suspend fun handleMainFire(context: Context, app: SleepRhythmApp, intent: Intent) {
@@ -126,7 +129,10 @@ class AlarmReceiver : BroadcastReceiver() {
             Log.w(TAG, "Main alarm event already handled for alarm $id at $triggerAtMillis")
             return
         }
-        startAlarmService(context, alarm, startFull = true, rampMs = null)
+        // Persist the outcome of this trigger BEFORE starting playback. If the
+        // service cannot start, a one-shot alarm must not stay enabled and ring
+        // again tomorrow, and a weekly alarm must already point at its next
+        // occurrence; the user is told about the failure instead of oversleeping.
         if (alarm.repeatWeekly) {
             // Empty days means "every day"; selected days are filtered by AlarmMath.
             app.container.alarmScheduler.schedule(
@@ -139,9 +145,13 @@ class AlarmReceiver : BroadcastReceiver() {
                 triggerAt = Instant.ofEpochMilli(triggerAtMillis),
             )
         }
+        if (!startAlarmService(context, alarm, startFull = true, rampMs = null)) {
+            NotificationHelper.alarmStartFailedNotification(context, alarm)
+        }
     }
 
-    private fun startAlarmService(context: Context, alarm: Alarm, startFull: Boolean, rampMs: Long?) {
+    /** @return false when neither foreground nor plain service start was accepted. */
+    private fun startAlarmService(context: Context, alarm: Alarm, startFull: Boolean, rampMs: Long?): Boolean {
         val serviceIntent = Intent(context, AlarmService::class.java).apply {
             action = AlarmService.ACTION_START
             putExtra("alarmId", alarm.id)
@@ -159,11 +169,18 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra("fallbackSoundKey", alarm.fallbackSoundKey)
             if (rampMs != null) putExtra("rampMs", rampMs)
         }
-        try {
+        return try {
             ContextCompat.startForegroundService(context, serviceIntent)
+            true
         } catch (e: Exception) {
             Log.w(TAG, "startForegroundService failed, falling back to startService", e)
-            context.startService(serviceIntent)
+            try {
+                context.startService(serviceIntent)
+                true
+            } catch (e2: Exception) {
+                Log.e(TAG, "Alarm service could not be started for alarm ${alarm.id}", e2)
+                false
+            }
         }
     }
 }

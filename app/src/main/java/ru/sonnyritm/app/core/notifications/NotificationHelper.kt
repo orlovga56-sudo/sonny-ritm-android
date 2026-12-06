@@ -6,12 +6,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import ru.sonnyritm.app.MainActivity
 import ru.sonnyritm.app.R
 import ru.sonnyritm.app.core.alarm.AlarmActionReceiver
+import ru.sonnyritm.app.core.alarm.AlarmService
 import ru.sonnyritm.app.domain.model.Alarm
 import ru.sonnyritm.app.presentation.alarm.AlarmActiveActivity
 
@@ -59,6 +61,10 @@ object NotificationHelper {
         alarmVolumeMuted: Boolean = false,
         fullScreen: Boolean = true,
         soundFallback: Boolean = false,
+        /** True for the user-initiated «Проверить будильник» check (id -1). */
+        selfCheck: Boolean = false,
+        /** True when the service is foreground but no melody could be played. */
+        soundFailed: Boolean = false,
     ): android.app.Notification {
         ensureChannels(context)
         val fullScreenIntent = Intent(context, AlarmActiveActivity::class.java).apply {
@@ -83,11 +89,23 @@ object NotificationHelper {
             fullScreenIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        // The alarm id travels with every action so a late tap on an old
+        // notification can never stop or snooze a different, newer alarm.
         val stop = Intent(context, AlarmActionReceiver::class.java).setAction(AlarmActionReceiver.ACTION_STOP)
+            .putExtra("alarmId", alarm.id)
         val stopPi = PendingIntent.getBroadcast(
             context,
             alarm.id.toInt() + 100,
             stop,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        // The self-check is cancelled through the service itself: a plain
+        // startService from a notification tap would be refused in the
+        // background, while a PendingIntent delivered by the system is not.
+        val cancelCheckPi = PendingIntent.getService(
+            context,
+            alarm.id.toInt() + 300,
+            Intent(context, AlarmService::class.java).setAction(AlarmService.ACTION_CANCEL_TEST),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val snooze = Intent(context, AlarmActionReceiver::class.java).setAction(AlarmActionReceiver.ACTION_SNOOZE)
@@ -106,7 +124,9 @@ object NotificationHelper {
             .setContentTitle(alarm.label.ifBlank { "Сонный Ритм" })
             .setContentText(
                 when {
+                    selfCheck -> "Идёт проверка звука · остановится автоматически"
                     alarmVolumeMuted -> "Звук выключен в системе · включите громкость будильника"
+                    soundFailed -> "Будильник сработал, но звук запустить не удалось · откройте приложение"
                     soundFallback -> "Мелодия недоступна · играет встроенный «Рассвет»"
                     fullScreen -> "Пора просыпаться · ${alarm.timeText}"
                     else -> "Тихое пробуждение уже началось · основной будильник в ${alarm.timeText}"
@@ -121,7 +141,9 @@ object NotificationHelper {
         // Snoozing the soft ramp would leave the main alarm scheduled as well
         // and could ring twice. During Smart Wake only the sound can be
         // stopped; the main alarm still fires at its own time.
-        if (fullScreen) {
+        if (selfCheck) {
+            builder.addAction(0, "Остановить проверку", cancelCheckPi)
+        } else if (fullScreen) {
             builder.addAction(0, "Отложить", snoozePi)
             builder.addAction(0, "Выключить", stopPi)
             builder.setFullScreenIntent(fullScreenPi, true)
@@ -130,6 +152,52 @@ object NotificationHelper {
         }
         return builder.build()
     }
+
+    /**
+     * Last-resort message when neither `startForegroundService` nor
+     * `startService` was accepted for a fired alarm. Without it the user would
+     * simply oversleep with no trace of the failure.
+     */
+    fun alarmStartFailedNotification(context: Context, alarm: Alarm) {
+        ensureChannels(context)
+        val pi = PendingIntent.getActivity(
+            context,
+            alarm.id.toInt() + 9500,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, ALARM_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(alarm.label.ifBlank { "Сонный Ритм" })
+            .setContentText("Будильник на ${alarm.timeText} сработал, но система не позволила запустить звук. Откройте приложение.")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "Будильник на ${alarm.timeText} сработал, но система не позволила запустить звук. " +
+                        "Откройте приложение и проверьте разрешения (точные будильники, уведомления, автозапуск).",
+                ),
+            )
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        // The permission check must stay inline in the posting function: lint
+        // only recognises it next to the notify() call.
+        val canNotify = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.POST_NOTIFICATIONS,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        if (canNotify) {
+            NotificationManagerCompat.from(context).notify(ALARM_START_FAILED_NOTIFICATION_ID, notification)
+        } else {
+            Log.w("NotificationHelper", "Alarm start failure could not be shown: notifications are disabled")
+        }
+    }
+
+    const val ALARM_START_FAILED_NOTIFICATION_ID = 7004
 
     fun summaryNotification(context: Context, title: String, text: String) {
         ensureChannels(context)
