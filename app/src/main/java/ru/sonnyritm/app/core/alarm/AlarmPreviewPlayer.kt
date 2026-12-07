@@ -3,7 +3,6 @@ package ru.sonnyritm.app.core.alarm
 import android.content.Context
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -18,18 +17,43 @@ sealed interface PreviewResult {
 }
 
 /**
+ * Relative MediaPlayer gain for the preview.
+ *
+ * `1.0f` does not raise the phone volume: it means "no extra attenuation", so
+ * the actual loudness is exactly the system media-stream volume. The alarm
+ * volume setting never participates in preview playback.
+ */
+object PreviewVolumePolicy {
+    const val NORMAL_LEVEL = 1f
+    const val TEST_START_LEVEL = 0.05f
+    const val TEST_RAMP_MS = 12_000L
+
+    fun startLevel(testMode: Boolean): Float = if (testMode) TEST_START_LEVEL else NORMAL_LEVEL
+
+    fun targetLevel(): Float = NORMAL_LEVEL
+
+    /** Linear ramp from [startLevel] to [targetLevel], clamped to a safe range. */
+    fun levelAt(startLevel: Float, progress: Float): Float {
+        val clampedStart = startLevel.coerceIn(0f, NORMAL_LEVEL)
+        val clampedProgress = progress.coerceIn(0f, 1f)
+        return (clampedStart + (NORMAL_LEVEL - clampedStart) * clampedProgress).coerceIn(0f, NORMAL_LEVEL)
+    }
+}
+
+/**
  * Small surface the melody dialog depends on. It exists so the Play/Stop
  * wiring can be tested with a fake controller without touching real audio.
+ *
+ * There is deliberately no alarm-volume parameter: preview loudness is the
+ * phone's media volume, never the alarm volume slider.
  */
 interface AlarmPreviewController {
     val playingKey: String?
-    val loudnessApplied: Boolean
 
     fun toggle(
         ref: AlarmSoundRef,
-        volume: Float,
         onStopped: () -> Unit,
-        startFrom: Float = 0.05f,
+        startFrom: Float = PreviewVolumePolicy.NORMAL_LEVEL,
         rampMs: Long = 0L,
         autoStopMs: Long = 20_000L,
     ): PreviewResult
@@ -43,18 +67,19 @@ interface AlarmPreviewController {
  * One preview session at a time. Selecting another melody always stops the
  * previous player, so two sounds can never overlap. It deliberately uses a
  * media-stream role, unlike the real alarm: preview output follows the phone's
- * media volume and never gets the alarm LoudnessEnhancer.
+ * media volume and never gets the alarm LoudnessEnhancer or the alarm volume
+ * setting.
  *
  * Audio focus is requested *before* the player starts: without a granted focus
  * nothing is played and the caller gets [PreviewResult.Failed]. A transient
  * loss pauses the player, a gain resumes it, a permanent loss stops the
  * session. Every stop path releases the focus, the player and the enhancer.
  *
- * @param startFrom optional starting level for a test ramp (e.g. 0.05 for a
- *   quiet start). Defaults to 0.05f so a test always starts from the quietest
- *   level and grows to the requested volume.
+ * @param startFrom relative MediaPlayer gain at the start. Normal preview uses
+ *   [PreviewVolumePolicy.NORMAL_LEVEL] (1.0f, i.e. no extra attenuation); the
+ *   test mode starts at [PreviewVolumePolicy.TEST_START_LEVEL].
  * @param rampMs optional test ramp length; when > 0 the preview grows from
- *   [startFrom] up to [volume] over this duration and stops afterwards.
+ *   [startFrom] to [PreviewVolumePolicy.NORMAL_LEVEL] over this duration.
  */
 class AlarmPreviewPlayer(
     private val context: Context,
@@ -68,7 +93,13 @@ class AlarmPreviewPlayer(
     /** Bumped on every stop so late focus callbacks of an old session are ignored. */
     private var sessionToken = 0
     private var pausedByFocusLoss = false
-    @Volatile override var loudnessApplied: Boolean = false
+
+    /**
+     * Last relative gain actually applied to the preview player. Exposed for
+     * instrumented tests; it is not the phone's media volume.
+     */
+    @Volatile var lastRelativeVolume: Float = 0f
+        private set
 
     override var playingKey: String? = null
         private set
@@ -77,7 +108,6 @@ class AlarmPreviewPlayer(
 
     override fun toggle(
         ref: AlarmSoundRef,
-        volume: Float,
         onStopped: () -> Unit,
         startFrom: Float,
         rampMs: Long,
@@ -87,14 +117,13 @@ class AlarmPreviewPlayer(
             stopAndNotify()
             return PreviewResult.Stopped
         }
-        return play(ref, volume, onStopped, startFrom, rampMs, autoStopMs)
+        return play(ref, onStopped, startFrom, rampMs, autoStopMs)
     }
 
     fun play(
         ref: AlarmSoundRef,
-        volume: Float,
         onStopped: () -> Unit,
-        startFrom: Float = 0.05f,
+        startFrom: Float = PreviewVolumePolicy.NORMAL_LEVEL,
         rampMs: Long = 0L,
         autoStopMs: Long = maxPreviewMs,
     ): PreviewResult {
@@ -117,23 +146,29 @@ class AlarmPreviewPlayer(
             }
         return try {
             opened.player.isLooping = false
-            // Preview never attaches an enhancer; keep the flag honest.
-            loudnessApplied = opened.enhancer != null
-            val startLevel = startFrom.coerceIn(0.05f, LoudnessPolicy.playerVolume(volume))
-            opened.player.setVolume(startLevel, startLevel)
+            val startLevel = startFrom.coerceIn(0f, PreviewVolumePolicy.NORMAL_LEVEL)
+            fun applyLevel(value: Float) {
+                runCatching { opened.player.setVolume(value, value) }
+                lastRelativeVolume = value
+            }
+            applyLevel(startLevel)
+            opened.player.start()
+            audio = opened
+            this.onStopped = onStopped
+            playingKey = ref.storageValue
+            pausedByFocusLoss = false
             if (rampMs > 0) {
                 val startAt = SystemClock.elapsedRealtime()
-                val target = LoudnessPolicy.playerVolume(volume)
                 val step = object : Runnable {
                     override fun run() {
                         if (audio !== opened) return
                         val progress = ((SystemClock.elapsedRealtime() - startAt) / rampMs.toFloat()).coerceIn(0f, 1f)
-                        val v = (startLevel + (target - startLevel) * progress).coerceIn(startLevel, target)
-                        runCatching { opened.player.setVolume(v, v) }
+                        val v = PreviewVolumePolicy.levelAt(startLevel, progress)
+                        applyLevel(v)
                         if (progress < 1f) {
                             handler.postDelayed(this, 200)
                         } else {
-                            runCatching { opened.player.setVolume(target, target) }
+                            applyLevel(PreviewVolumePolicy.targetLevel())
                             handler.removeCallbacks(this)
                             rampStep = null
                         }
@@ -142,12 +177,7 @@ class AlarmPreviewPlayer(
                 rampStep = step
                 handler.post(step)
             }
-            opened.player.start()
-            audio = opened
-            this.onStopped = onStopped
-            playingKey = ref.storageValue
-            pausedByFocusLoss = false
-            handler.postDelayed(autoStop, if (rampMs > 0) rampMs else autoStopMs)
+            handler.postDelayed(autoStop, autoStopMs)
             if (opened.fallbackUsed) {
                 PreviewResult.StartedWithFallback(
                     "Выбранная мелодия недоступна, играет встроенная «Рассвет». Выберите другой звук.",
@@ -184,6 +214,7 @@ class AlarmPreviewPlayer(
         val previous = audio
         audio = null
         playingKey = null
+        lastRelativeVolume = 0f
         pausedByFocusLoss = false
         abandonFocus()
         if (notify) onStopped?.invoke()

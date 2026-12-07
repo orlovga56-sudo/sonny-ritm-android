@@ -43,12 +43,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.sonnyritm.app.core.alarm.AlarmPreviewController
 import ru.sonnyritm.app.core.alarm.AlarmPreviewPlayer
-import ru.sonnyritm.app.core.alarm.LoudnessPolicy
 import ru.sonnyritm.app.core.alarm.PreviewResult
+import ru.sonnyritm.app.core.alarm.PreviewVolumePolicy
 import ru.sonnyritm.app.core.alarm.SystemAlarmVolumeReader
 import ru.sonnyritm.app.core.alarm.SystemSoundCatalog
 import ru.sonnyritm.app.core.alarm.SystemSoundOption
@@ -117,16 +119,19 @@ fun AlarmSoundDialog(
 
     fun previewSound(ref: AlarmSoundRef) {
         systemVolume = SystemAlarmVolumeReader.read(context)
-        val startLevel = if (testMode) 0.05f else LoudnessPolicy.playerVolume(volume)
-        val rampMs = if (testMode) 12_000L else 0L
-        val autoStopMs = if (testMode) 12_000L else 20_000L
+        // Preview loudness is the phone's media volume. The alarm volume
+        // slider (and the "louder" switch) must never attenuate or boost it:
+        // normal preview means relative MediaPlayer gain 1.0f, test mode ramps
+        // from 0.05f to 1.0f. In both cases the actual loudness is STREAM_MUSIC.
+        val startLevel = PreviewVolumePolicy.startLevel(testMode)
+        val rampMs = if (testMode) PreviewVolumePolicy.TEST_RAMP_MS else 0L
+        val autoStopMs = if (testMode) PreviewVolumePolicy.TEST_RAMP_MS + 250L else 20_000L
         // toggle() is essential here: pressing Stop on an already playing
         // melody must only stop it. Calling play() unconditionally restarts
         // the sound and re-requests audio focus, which was the reported bug.
         status = when (
             val result = preview.toggle(
                 ref = ref,
-                volume = volume,
                 onStopped = { playing = null },
                 startFrom = startLevel,
                 rampMs = rampMs,
@@ -192,7 +197,7 @@ fun AlarmSoundDialog(
                     Text(status!!, style = MaterialTheme.typography.bodySmall, color = Orange)
                 }
                 Text(
-                    "Предпрослушивание использует обычную громкость мультимедиа телефона. Громкость будильника настраивается отдельно.",
+                    "Предпрослушивание использует обычную громкость мультимедиа телефона. Настройки громкости будильника применяются только при его срабатывании.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                 )
@@ -282,6 +287,7 @@ fun AlarmSoundDialog(
                     value = volume,
                     onValueChange = { volume = it },
                     valueRange = 0.1f..1f,
+                    modifier = Modifier.semantics { contentDescription = "Громкость будильника" },
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -292,15 +298,23 @@ fun AlarmSoundDialog(
                             color = TextSecondary,
                         )
                     }
-                    Switch(checked = louder, onCheckedChange = { louder = it })
+                    Switch(
+                        checked = louder,
+                        onCheckedChange = { louder = it },
+                        modifier = Modifier.semantics { contentDescription = "Громче" },
+                    )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Тестовый режим", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = testMode, onCheckedChange = { testMode = it })
+                    Switch(
+                        checked = testMode,
+                        onCheckedChange = { testMode = it },
+                        modifier = Modifier.semantics { contentDescription = "Тестовый режим" },
+                    )
                 }
                 if (testMode) {
                     Text(
-                        "Тест: громкость за 12 секунд вырастет с минимума до выбранной",
+                        "Тест: громкость предпрослушивания за 12 секунд вырастет с минимума до полной громкости мультимедиа",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                     )
