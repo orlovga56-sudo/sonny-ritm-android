@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +21,7 @@ class AlarmAudioTest {
 
     @Test
     fun bundledMelodyOpensThroughTheAlarmOutputFactory() {
-        val opened = AlarmAudioFactory.open(
+        val opened = AlarmAudioFactory.openAlarm(
             context,
             AlarmSoundRef.app(BuiltInAlarmSounds.DEFAULT_KEY),
             louder = true,
@@ -35,7 +36,7 @@ class AlarmAudioTest {
         val missing = AlarmSoundRef.user("file://${context.cacheDir.path}/does-not-exist-${System.nanoTime()}.wav")
         assertFalse(AlarmAudioFactory.isAvailable(context, missing))
 
-        val opened = AlarmAudioFactory.open(context, missing, louder = false)
+        val opened = AlarmAudioFactory.openAlarm(context, missing, louder = false)
         assertTrue("The alarm must still ring with a safe fallback", opened.fallbackUsed)
         assertTrue(opened.played.source == ru.sonnyritm.app.domain.model.AlarmSoundSource.APP)
         opened.release()
@@ -50,7 +51,7 @@ class AlarmAudioTest {
         val ref = AlarmSoundRef.user("file://${file.absolutePath}")
         try {
             assertTrue(AlarmAudioFactory.isAvailable(context, ref))
-            val opened = AlarmAudioFactory.open(context, ref, louder = false)
+            val opened = AlarmAudioFactory.openAlarm(context, ref, louder = false)
             assertFalse(opened.fallbackUsed)
             opened.release()
         } finally {
@@ -61,7 +62,7 @@ class AlarmAudioTest {
 
     @Test
     fun loudnessEnhancerFailureNeverBlocksTheAlarm() {
-        val opened = AlarmAudioFactory.open(
+        val opened = AlarmAudioFactory.openAlarm(
             context,
             AlarmSoundRef.app("bright_bell"),
             louder = true,
@@ -75,7 +76,7 @@ class AlarmAudioTest {
     @Test
     fun aCustomReserveMelodyIsPlayedWhenThePrimaryFileIsMissing() {
         val missing = AlarmSoundRef.user("file://${context.cacheDir.path}/does-not-exist-${System.nanoTime()}.wav")
-        val opened = AlarmAudioFactory.open(
+        val opened = AlarmAudioFactory.openAlarm(
             context,
             missing,
             louder = true,
@@ -90,7 +91,7 @@ class AlarmAudioTest {
     @Test
     fun anUnusableReserveMelodyFallsBackToTheDefaultBundledMelody() {
         val missing = AlarmSoundRef.user("file://${context.cacheDir.path}/does-not-exist-${System.nanoTime()}.wav")
-        val opened = AlarmAudioFactory.open(
+        val opened = AlarmAudioFactory.openAlarm(
             context,
             missing,
             louder = false,
@@ -99,5 +100,59 @@ class AlarmAudioTest {
         assertTrue(opened.fallbackUsed)
         assertEquals(BuiltInAlarmSounds.DEFAULT_KEY, opened.played.identifier)
         opened.release()
+    }
+
+    @Test
+    fun realAlarmUsesTheAlarmStreamAndSonificationContent() {
+        val opened = AlarmAudioFactory.openAlarm(
+            context,
+            AlarmSoundRef.app(BuiltInAlarmSounds.DEFAULT_KEY),
+            louder = false,
+        )
+        try {
+            assertEquals(AlarmAudioRole.ALARM, opened.role)
+            assertEquals(android.media.AudioAttributes.USAGE_ALARM, opened.audioAttributes.usage)
+            assertEquals(
+                android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION,
+                opened.audioAttributes.contentType,
+            )
+        } finally {
+            opened.release()
+        }
+    }
+
+    @Test
+    fun previewUsesTheMediaStreamAndMusicContentWithoutEnhancer() {
+        val opened = AlarmAudioFactory.openPreview(
+            context,
+            AlarmSoundRef.app(BuiltInAlarmSounds.DEFAULT_KEY),
+        )
+        try {
+            assertEquals(AlarmAudioRole.PREVIEW, opened.role)
+            assertEquals(android.media.AudioAttributes.USAGE_MEDIA, opened.audioAttributes.usage)
+            assertEquals(
+                android.media.AudioAttributes.CONTENT_TYPE_MUSIC,
+                opened.audioAttributes.contentType,
+            )
+            // Even when the alarm setting asks for a louder ringtone, preview
+            // must stay at normal media loudness.
+            assertNull("Preview must never attach a LoudnessEnhancer", opened.enhancer)
+        } finally {
+            opened.release()
+        }
+    }
+
+    @Test
+    fun previewKeepsTheMediaRoleWhileFallingBackToABundledMelody() {
+        val missing = AlarmSoundRef.user("file://${context.cacheDir.path}/does-not-exist-${System.nanoTime()}.wav")
+        val opened = AlarmAudioFactory.openPreview(context, missing)
+        try {
+            assertTrue(opened.fallbackUsed)
+            assertEquals(AlarmAudioRole.PREVIEW, opened.role)
+            assertEquals(android.media.AudioAttributes.USAGE_MEDIA, opened.audioAttributes.usage)
+            assertNull(opened.enhancer)
+        } finally {
+            opened.release()
+        }
     }
 }

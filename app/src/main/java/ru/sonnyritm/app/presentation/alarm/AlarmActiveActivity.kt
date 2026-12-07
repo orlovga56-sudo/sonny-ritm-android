@@ -1,6 +1,5 @@
 package ru.sonnyritm.app.presentation.alarm
 
-import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -78,7 +77,10 @@ class AlarmActiveActivity : ComponentActivity() {
                     android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
-        (getSystemService(KEYGUARD_SERVICE) as? KeyguardManager)?.requestDismissKeyguard(this, null)
+        // No requestDismissKeyguard() here on purpose: the alarm screen must be
+        // fully usable over the keyguard (time, label, Stop and Snooze are
+        // visible and tappable), but the device must stay locked. Dismissing
+        // the keyguard automatically would silently unlock the phone.
 
         val alarmId = intent.getLongExtra("alarmId", -1L)
         val label = intent.getStringExtra("label") ?: "Подъём"

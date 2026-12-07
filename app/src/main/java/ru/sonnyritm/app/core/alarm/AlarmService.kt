@@ -540,7 +540,7 @@ class AlarmService : Service() {
         releaseEnhancer()
         rampTicks = 0
         val ref = AlarmSoundRef.decode(model.soundKey)
-        val opened = runCatching { AlarmAudioFactory.open(this, ref, model.louder, AlarmSoundRef.app(model.fallbackSoundKey)) }
+        val opened = runCatching { AlarmAudioFactory.openAlarm(this, ref, model.louder, AlarmSoundRef.app(model.fallbackSoundKey)) }
             .onFailure { Log.e(TAG, "Cannot open melody ${ref.storageValue}", it) }
             .getOrNull()
         if (opened == null) {

@@ -225,7 +225,7 @@ class AlarmServiceTest {
 
         waitFor("idle phase") { AlarmService.testState.value.phase == AlarmTestPhase.IDLE }
         assertEquals(AlarmTestEvaluator.ERROR_SERVICE_STOPPED, AlarmService.testState.value.result?.error)
-        assertFalse(AlarmService.isRunning)
+        waitFor("service stopped") { !AlarmService.isRunning }
     }
 
     @Test

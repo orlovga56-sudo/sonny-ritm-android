@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ru.sonnyritm.app.core.alarm.AlarmPreviewController
 import ru.sonnyritm.app.core.alarm.AlarmPreviewPlayer
 import ru.sonnyritm.app.core.alarm.LoudnessPolicy
 import ru.sonnyritm.app.core.alarm.PreviewResult
@@ -81,6 +82,8 @@ fun AlarmSoundDialog(
     title: String = "Звук будильника",
     initialTestMode: Boolean = false,
     initialFallbackSoundKey: String = BuiltInAlarmSounds.DEFAULT_KEY,
+    /** Injectable for UI tests; production always uses the real player. */
+    previewFactory: (android.content.Context) -> AlarmPreviewController = { AlarmPreviewPlayer(it) },
     onDismiss: () -> Unit,
     onConfirm: (soundKey: String, fallbackSoundKey: String, volume: Float, louder: Boolean) -> Unit,
 ) {
@@ -95,7 +98,7 @@ fun AlarmSoundDialog(
     var testMode by remember { mutableStateOf(initialTestMode) }
     var systemVolume by remember { mutableStateOf(SystemAlarmVolumeReader.read(context)) }
 
-    val preview = remember { AlarmPreviewPlayer(context) }
+    val preview = remember { previewFactory(context) }
     val systemSounds = remember { SystemSoundCatalog.alarmSounds(context) }
     val currentRef = AlarmSoundRef.decode(soundKey)
     val currentTitle = alarmSoundTitle(context, soundKey)
@@ -117,14 +120,20 @@ fun AlarmSoundDialog(
         val startLevel = if (testMode) 0.05f else LoudnessPolicy.playerVolume(volume)
         val rampMs = if (testMode) 12_000L else 0L
         val autoStopMs = if (testMode) 12_000L else 20_000L
-        status = when (val result = preview.play(ref, volume, louder, { playing = null }, startFrom = startLevel, rampMs = rampMs, autoStopMs = autoStopMs)) {
-            PreviewResult.Started -> {
-                if (louder && !preview.loudnessApplied) {
-                    "Устройство не поддерживает усиление громкости (LoudnessEnhancer); мелодия проиграссуется в обычной громкости."
-                } else {
-                    null
-                }
-            }
+        // toggle() is essential here: pressing Stop on an already playing
+        // melody must only stop it. Calling play() unconditionally restarts
+        // the sound and re-requests audio focus, which was the reported bug.
+        status = when (
+            val result = preview.toggle(
+                ref = ref,
+                volume = volume,
+                onStopped = { playing = null },
+                startFrom = startLevel,
+                rampMs = rampMs,
+                autoStopMs = autoStopMs,
+            )
+        ) {
+            PreviewResult.Started -> null
             PreviewResult.Stopped -> null
             is PreviewResult.StartedWithFallback -> result.message
             is PreviewResult.Failed -> result.message
@@ -182,6 +191,11 @@ fun AlarmSoundDialog(
                 if (status != null) {
                     Text(status!!, style = MaterialTheme.typography.bodySmall, color = Orange)
                 }
+                Text(
+                    "Предпрослушивание использует обычную громкость мультимедиа телефона. Громкость будильника настраивается отдельно.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SoundTab.entries.forEach { item ->

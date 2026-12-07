@@ -1,7 +1,6 @@
 package ru.sonnyritm.app.core.alarm
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -19,10 +18,32 @@ sealed interface PreviewResult {
 }
 
 /**
+ * Small surface the melody dialog depends on. It exists so the Play/Stop
+ * wiring can be tested with a fake controller without touching real audio.
+ */
+interface AlarmPreviewController {
+    val playingKey: String?
+    val loudnessApplied: Boolean
+
+    fun toggle(
+        ref: AlarmSoundRef,
+        volume: Float,
+        onStopped: () -> Unit,
+        startFrom: Float = 0.05f,
+        rampMs: Long = 0L,
+        autoStopMs: Long = 20_000L,
+    ): PreviewResult
+
+    fun stop()
+
+    fun release()
+}
+
+/**
  * One preview session at a time. Selecting another melody always stops the
- * previous player, so two sounds can never overlap. It deliberately uses the
- * same [AlarmAudioFactory] as the real alarm: USAGE_ALARM output, the same
- * user volume and the same optional LoudnessEnhancer.
+ * previous player, so two sounds can never overlap. It deliberately uses a
+ * media-stream role, unlike the real alarm: preview output follows the phone's
+ * media volume and never gets the alarm LoudnessEnhancer.
  *
  * Audio focus is requested *before* the player starts: without a granted focus
  * nothing is played and the caller gets [PreviewResult.Failed]. A transient
@@ -38,7 +59,7 @@ sealed interface PreviewResult {
 class AlarmPreviewPlayer(
     private val context: Context,
     private val maxPreviewMs: Long = 20_000L,
-) {
+) : AlarmPreviewController {
     private val handler = Handler(Looper.getMainLooper())
     private var audio: OpenedAlarmAudio? = null
     private var onStopped: (() -> Unit)? = null
@@ -47,30 +68,31 @@ class AlarmPreviewPlayer(
     /** Bumped on every stop so late focus callbacks of an old session are ignored. */
     private var sessionToken = 0
     private var pausedByFocusLoss = false
-    @Volatile var loudnessApplied: Boolean = true
+    @Volatile override var loudnessApplied: Boolean = false
 
-    var playingKey: String? = null
+    override var playingKey: String? = null
         private set
 
     private val autoStop = Runnable { stopAndNotify() }
 
-    fun toggle(
+    override fun toggle(
         ref: AlarmSoundRef,
         volume: Float,
-        louder: Boolean,
         onStopped: () -> Unit,
+        startFrom: Float,
+        rampMs: Long,
+        autoStopMs: Long,
     ): PreviewResult {
         if (playingKey == ref.storageValue) {
             stopAndNotify()
             return PreviewResult.Stopped
         }
-        return play(ref, volume, louder, onStopped)
+        return play(ref, volume, onStopped, startFrom, rampMs, autoStopMs)
     }
 
     fun play(
         ref: AlarmSoundRef,
         volume: Float,
-        louder: Boolean,
         onStopped: () -> Unit,
         startFrom: Float = 0.05f,
         rampMs: Long = 0L,
@@ -85,7 +107,7 @@ class AlarmPreviewPlayer(
                 "Не удалось получить аудиофокус: сейчас играет другое приложение. Остановите его и повторите.",
             )
         }
-        val opened = runCatching { AlarmAudioFactory.open(context, ref, louder) }
+        val opened = runCatching { AlarmAudioFactory.openPreview(context, ref) }
             .getOrElse { error ->
                 Log.w("AlarmPreviewPlayer", "Preview failed for ${ref.storageValue}", error)
                 abandonFocus()
@@ -95,6 +117,7 @@ class AlarmPreviewPlayer(
             }
         return try {
             opened.player.isLooping = false
+            // Preview never attaches an enhancer; keep the flag honest.
             loudnessApplied = opened.enhancer != null
             val startLevel = startFrom.coerceIn(0.05f, LoudnessPolicy.playerVolume(volume))
             opened.player.setVolume(startLevel, startLevel)
@@ -140,9 +163,9 @@ class AlarmPreviewPlayer(
         }
     }
 
-    fun stop() = stopAndNotify()
+    override fun stop() = stopAndNotify()
 
-    fun release() {
+    override fun release() {
         stopInternal(notify = false)
         onStopped = null
     }
@@ -182,10 +205,7 @@ class AlarmPreviewPlayer(
     private fun requestFocus(): Boolean {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
         val token = sessionToken
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
+        val attrs = AlarmAudioRole.PREVIEW.toAudioAttributes()
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(attrs)
             .setWillPauseWhenDucked(false)

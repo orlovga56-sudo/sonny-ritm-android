@@ -22,6 +22,8 @@ class OpenedAlarmAudio(
     val requested: AlarmSoundRef,
     val played: AlarmSoundRef,
     val fallbackUsed: Boolean,
+    val role: AlarmAudioRole,
+    val audioAttributes: AudioAttributes,
 ) {
     fun release() {
         runCatching {
@@ -32,6 +34,36 @@ class OpenedAlarmAudio(
         }
         runCatching { player.release() }
     }
+}
+
+/**
+ * Which system audio stream a player follows.
+ *
+ * A real alarm must use [AudioAttributes.USAGE_ALARM] so it plays on the alarm
+ * stream even when the phone is in silent mode. A melody preview is ordinary
+ * media playback: it must follow the media stream so the user hears it at the
+ * phone's normal media volume, not at the (possibly muted) alarm volume.
+ */
+enum class AlarmAudioRole(
+    val usage: Int,
+    val contentType: Int,
+    val appliesLoudnessEnhancer: Boolean,
+) {
+    ALARM(
+        usage = AudioAttributes.USAGE_ALARM,
+        contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION,
+        appliesLoudnessEnhancer = true,
+    ),
+    PREVIEW(
+        usage = AudioAttributes.USAGE_MEDIA,
+        contentType = AudioAttributes.CONTENT_TYPE_MUSIC,
+        appliesLoudnessEnhancer = false,
+    );
+
+    fun toAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(usage)
+        .setContentType(contentType)
+        .build()
 }
 
 /**
@@ -66,35 +98,61 @@ object BuiltInSoundResources {
 
 /**
  * Single place that turns a persisted [AlarmSoundRef] into a prepared
- * MediaPlayer. The alarm service and the preview both use it, so they always
- * share the same USAGE_ALARM attributes, fallback behaviour and loudness
- * enhancement.
+ * MediaPlayer.
+ *
+ * The two callers are deliberately split:
+ *  - [openAlarm] is used by the ringing service (and the self-check). It uses
+ *    [AlarmAudioRole.ALARM]: the alarm stream, sonification content type and
+ *    the optional LoudnessEnhancer.
+ *  - [openPreview] is used only by the settings preview. It uses
+ *    [AlarmAudioRole.PREVIEW]: the media stream, music content type and no
+ *    enhancer, so pressing Play hears exactly what the phone's media volume
+ *    produces.
+ *
+ * Both share the same fallback resolution and availability checks.
  */
 object AlarmAudioFactory {
     private const val TAG = "AlarmAudioFactory"
-    private val attributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ALARM)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-        .build()
 
-    fun open(
+    /** Used by the ringing service: alarm stream, sonification, enhancer allowed. */
+    fun openAlarm(
         context: Context,
         requested: AlarmSoundRef,
         louder: Boolean,
         fallback: AlarmSoundRef = AlarmSoundRef.app(BuiltInAlarmSounds.DEFAULT_KEY),
+    ): OpenedAlarmAudio = open(context, requested, louder, fallback, AlarmAudioRole.ALARM)
+
+    /**
+     * Used only for the melody preview. Always follows the media stream and
+     * never attaches a LoudnessEnhancer, regardless of the alarm setting.
+     */
+    fun openPreview(
+        context: Context,
+        requested: AlarmSoundRef,
+        fallback: AlarmSoundRef = AlarmSoundRef.app(BuiltInAlarmSounds.DEFAULT_KEY),
+    ): OpenedAlarmAudio = open(context, requested, louder = false, fallback = fallback, role = AlarmAudioRole.PREVIEW)
+
+    private fun open(
+        context: Context,
+        requested: AlarmSoundRef,
+        louder: Boolean,
+        fallback: AlarmSoundRef,
+        role: AlarmAudioRole,
     ): OpenedAlarmAudio {
         val fallbackRef = AlarmSoundRef.app(
             BuiltInAlarmSounds.find(fallback.identifier)?.key ?: BuiltInAlarmSounds.DEFAULT_KEY,
         )
-        val direct = runCatching { createPlayer(context, requested) }
+        val direct = runCatching { createPlayer(context, requested, role) }
         if (direct.isSuccess) {
             val player = direct.getOrThrow()
             return OpenedAlarmAudio(
                 player = player,
-                enhancer = attachLoudness(player, louder),
+                enhancer = attachLoudness(player, louder, role),
                 requested = requested,
                 played = requested,
                 fallbackUsed = false,
+                role = role,
+                audioAttributes = role.toAudioAttributes(),
             )
         }
         if (requested.source == AlarmSoundSource.APP && requested.identifier == BuiltInAlarmSounds.DEFAULT_KEY) {
@@ -105,27 +163,34 @@ object AlarmAudioFactory {
             "Melody ${requested.storageValue} is unavailable, falling back to ${fallbackRef.storageValue}",
             direct.exceptionOrNull(),
         )
-        val player = runCatching { createPlayer(context, fallbackRef) }.getOrElse { error ->
+        val player = runCatching { createPlayer(context, fallbackRef, role) }.getOrElse { error ->
             throw AlarmSoundUnavailableException("Не удалось открыть мелодию будильника.", error)
         }
         return OpenedAlarmAudio(
             player = player,
-            enhancer = attachLoudness(player, louder),
+            enhancer = attachLoudness(player, louder, role),
             requested = requested,
             played = fallbackRef,
             fallbackUsed = true,
+            role = role,
+            audioAttributes = role.toAudioAttributes(),
         )
     }
 
     /**
-     * The player is created from scratch and prepared with USAGE_ALARM before
-     * any playback. MediaPlayer.create() cannot be used because it prepares
-     * with the media stream, which makes the alarm follow the wrong volume.
+     * The player is created from scratch and prepared with the attributes of
+     * [role] before any playback. MediaPlayer.create() cannot be used because
+     * it prepares with the media stream, which makes the alarm follow the
+     * wrong volume.
      */
-    fun createPlayer(context: Context, ref: AlarmSoundRef): MediaPlayer {
+    fun createPlayer(
+        context: Context,
+        ref: AlarmSoundRef,
+        role: AlarmAudioRole = AlarmAudioRole.ALARM,
+    ): MediaPlayer {
         val player = MediaPlayer()
         try {
-            player.setAudioAttributes(attributes)
+            player.setAudioAttributes(role.toAudioAttributes())
             player.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
             when (ref.source) {
                 AlarmSoundSource.APP -> {
@@ -157,8 +222,16 @@ object AlarmAudioFactory {
      * logged and simply means the ringtone plays at its normal level; it never
      * blocks the alarm. Returns true when the enhancer could be attached for
      * the requested gain, which the UI uses for honest diagnostics.
+     *
+     * Preview playback ([AlarmAudioRole.PREVIEW]) never gets an enhancer, so
+     * what the user hears matches the phone's normal media output.
      */
-    fun attachLoudness(player: MediaPlayer, louder: Boolean): LoudnessEnhancer? {
+    fun attachLoudness(
+        player: MediaPlayer,
+        louder: Boolean,
+        role: AlarmAudioRole = AlarmAudioRole.ALARM,
+    ): LoudnessEnhancer? {
+        if (!role.appliesLoudnessEnhancer) return null
         val gain = LoudnessPolicy.gainMb(louder)
         if (gain <= 0) return null
         return runCatching {
