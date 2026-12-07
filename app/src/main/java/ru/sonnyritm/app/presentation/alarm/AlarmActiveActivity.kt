@@ -116,7 +116,12 @@ class AlarmActiveActivity : ComponentActivity() {
                                 .setAction(AlarmActionReceiver.ACTION_STOP)
                                 .putExtra("alarmId", alarmId),
                         )
-                        finishAndRemoveTask()
+                        // finish(), not finishAndRemoveTask(): the alarm screen
+                        // usually joins the existing application task (same
+                        // affinity), so removing the task would also close the
+                        // main screen. A plain finish returns to the app, and
+                        // still removes the task when this activity is its root.
+                        finish()
                     },
                     onSnooze = {
                         // The receiver re-reads the alarm from Room and checks
@@ -129,7 +134,7 @@ class AlarmActiveActivity : ComponentActivity() {
                                 .putExtra("snoozeMinutes", snoozeMinutes)
                                 .putExtra("scheduleRevision", scheduleRevision),
                         )
-                        finishAndRemoveTask()
+                        finish()
                     },
                 )
             }

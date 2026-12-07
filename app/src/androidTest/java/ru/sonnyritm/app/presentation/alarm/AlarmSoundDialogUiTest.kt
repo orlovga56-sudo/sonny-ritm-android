@@ -152,6 +152,23 @@ class AlarmSoundDialogUiTest {
     }
 
     @Test
+    fun theLouderSwitchDoesNotAffectThePreview() {
+        val fake = FakePreviewController()
+        setDialog(fake)
+
+        compose.onNodeWithContentDescription("Прослушать").performClick()
+        assertEquals(PreviewVolumePolicy.NORMAL_LEVEL, fake.lastStartFrom, 0.0001f)
+
+        // «Громче» is an alarm-only LoudnessEnhancer switch. Toggling it while a
+        // preview plays must neither restart the preview nor change its gain.
+        compose.onNodeWithContentDescription("Громче").performScrollTo().performClick()
+
+        assertEquals("The louder switch must not restart preview", 1, fake.startCalls)
+        assertEquals(PreviewVolumePolicy.NORMAL_LEVEL, fake.lastStartFrom, 0.0001f)
+        compose.onNodeWithContentDescription("Остановить прослушивание").assertExists()
+    }
+
+    @Test
     fun testModeRampsFromFivePercentToFullOverTwelveSeconds() {
         val fake = FakePreviewController()
         setDialog(fake)

@@ -76,14 +76,14 @@ gh secret list
 1. Поднимите `versionCode` (обязательно больше предыдущего) и `versionName` в
    `app/build.gradle.kts`.
 2. Убедитесь, что тег строго формата `vX.Y.Z` и совпадает с `versionName`: тег
-   `v1.4.2` требует `versionName = "1.4.2"`. CI падает при несовпадении, а также
-   если `versionCode` не больше последнего опубликованного.
+   `v1.4.10` требует `versionName = "1.4.10"`. CI падает при несовпадении, а
+   также если `versionCode` не больше последнего опубликованного.
 3. Запушьте изменения в `main`, затем создайте и запушьте тег:
 
 ```bash
-git tag v1.4.2
+git tag v1.4.10
 git push origin main
-git push origin v1.4.2
+git push origin v1.4.10
 ```
 
 Workflow `.github/workflows/android-ci.yml`:
@@ -93,7 +93,8 @@ Workflow `.github/workflows/android-ci.yml`:
   тега и рост `versionCode`;
 - собирает debug APK и публикует его отдельным artifact
   `sleep-rhythm-debug-apk` (для тестирования, не для обновления);
-- запускает unit-тесты, lint и инструментальные тесты на эмуляторе;
+- запускает unit-тесты, lint и инструментальные тесты на эмуляторах Android
+  API 34 и API 36 (матрица; отчёты каждого запуска сохраняются отдельно);
 - собирает release APK, подписывая его ключом из секретов;
 - публикует релиз только по тегу `vX.Y.Z` и отказывается перезаписывать
   существующий релиз или файл APK;

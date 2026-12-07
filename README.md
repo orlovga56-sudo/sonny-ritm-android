@@ -85,10 +85,10 @@ Health Connect. Приложение помогает заметить связ�
 
 ## Скачать
 
-Актуальный опубликованный релиз — **v1.4.9**:
+Актуальный опубликованный релиз — **v1.4.10**:
 [GitHub Releases](https://github.com/orlovga56-sudo/sonny-ritm-android/releases).
 Прямая ссылка на APK:
-[app-release.apk](https://github.com/orlovga56-sudo/sonny-ritm-android/releases/download/v1.4.9/app-release.apk).
+[app-release.apk](https://github.com/orlovga56-sudo/sonny-ritm-android/releases/download/v1.4.10/app-release.apk).
 
 Версия подписывается постоянным ключом из GitHub Secrets. Подробнее — в
 [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
@@ -206,7 +206,7 @@ ANDROID_KEY_PASSWORD
 `.github/workflows/android-ci.yml`:
 
 - собирает debug APK и запускает unit-тесты, lint и instrumented-тесты на
-  эмуляторе при каждом push/PR;
+  эмуляторах **Android API 34 и API 36** при каждом push/PR;
 - публикует релиз **только** по тегу `vX.Y.Z`;
 - проверяет строгий формат тега, совпадение с `versionName`, отсутствие уже
   опубликованного релиза и рост `versionCode`;
@@ -219,7 +219,9 @@ ANDROID_KEY_PASSWORD
 - сохраняет debug-сборку и отчёты тестов отдельными артефактами.
 
 Проверка будильника на реальном телефоне (эмулятор её не заменяет) описана в
-[docs/DEVICE_TESTING.md](docs/DEVICE_TESTING.md).
+[docs/DEVICE_TESTING.md](docs/DEVICE_TESTING.md). Короткий обязательный чек-лист
+перед публикацией — в
+[docs/DEVICE_TEST_CHECKLIST.md](docs/DEVICE_TEST_CHECKLIST.md).
 
 Инструкция по созданию ключа и настройке Secrets — в
 [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).

@@ -676,6 +676,13 @@ class AlarmService : Service() {
             .onFailure { Log.e(TAG, "Audio focus request failed", it) }
             .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
         lastFocusAcquired = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (!lastFocusAcquired) {
+            // A denied request must not be remembered as held: a later session
+            // would otherwise report focus as acquired without asking again and
+            // Diagnostics would lie about the audio state.
+            runCatching { am.abandonAudioFocusRequest(request) }
+            audioFocusRequest = null
+        }
         Log.d(TAG, "Audio focus result=$result")
         return lastFocusAcquired
     }

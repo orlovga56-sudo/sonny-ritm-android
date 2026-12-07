@@ -166,4 +166,33 @@ class AlarmPreviewPlayerTest {
             player.release()
         }
     }
+
+    @Test
+    fun releaseDuringTestRampCancelsTheRunnableAndClearsState() {
+        val player = AlarmPreviewPlayer(context)
+        val ref = appSound(BuiltInAlarmSounds.DEFAULT_KEY)
+        try {
+            player.toggle(
+                ref = ref,
+                onStopped = {},
+                startFrom = PreviewVolumePolicy.TEST_START_LEVEL,
+                rampMs = 4_000L,
+                autoStopMs = 5_000L,
+            )
+            assertEquals(ref.storageValue, player.playingKey)
+            SystemClock.sleep(250L)
+
+            // Closing the dialog disposes the player while the ramp is running;
+            // the pending step must not fire after release and resurrect a gain.
+            player.release()
+            assertNull("Release must forget the playing melody", player.playingKey)
+            assertEquals(0f, player.lastRelativeVolume, 0.0001f)
+
+            SystemClock.sleep(600L)
+            assertNull(player.playingKey)
+            assertEquals("No callbacks may survive release()", 0f, player.lastRelativeVolume, 0.0001f)
+        } finally {
+            player.release()
+        }
+    }
 }
