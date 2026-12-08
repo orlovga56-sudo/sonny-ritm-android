@@ -62,7 +62,9 @@ app/src/main/java/ru/sonnyritm/app
   `user:<uri>`). Все источники идут через общий `AlarmAudioFactory` (тот же
   `USAGE_ALARM`, тот же `MediaPlayer` без лишнего prepare), fallback на встроенную
   мелодию по умолчанию при недоступности, опциональный `LoudnessEnhancer` с
-  ограничением +6 дБ (`LoudnessPolicy`).
+  ограничением +6 дБ (`LoudnessPolicy`). Встроенные WAV-мелодии выровнены по
+  медленной огибающей громкости и имеют бесшовный стык петли, поэтому
+  зацикленный сигнал не становится тише, а затем снова громче.
 - Превью мелодии: отдельный `AlarmAudioRole.PREVIEW` — `USAGE_MEDIA` /
   `CONTENT_TYPE_MUSIC`, относительная громкость `MediaPlayer` 1.0f (обычная
   громкость мультимедиа), без `LoudnessEnhancer`. Настройки громкости будильника
