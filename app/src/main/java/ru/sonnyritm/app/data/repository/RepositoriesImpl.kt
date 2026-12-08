@@ -113,8 +113,14 @@ class AlarmFireJournalRepositoryImpl(
     }
 
     override suspend fun beginAttempt(eventKey: String, state: AlarmFireState): AlarmFireEvent? {
-        dao.beginAttempt(eventKey, state.name, clock())
-        return dao.get(eventKey)?.toDomain()
+        val now = clock()
+        // First update the state and increment attempt count
+        val updated = dao.markAttempt(eventKey, state.name, now)
+        if (updated > 0) {
+            // Then get the updated entity
+            return dao.getAfterUpdate(eventKey)?.toDomain()
+        }
+        return null
     }
 
     override suspend fun transition(
@@ -122,12 +128,13 @@ class AlarmFireJournalRepositoryImpl(
         state: AlarmFireState,
         error: String?,
         force: Boolean,
+        attempts: Int?,
     ): AlarmFireEvent? {
         val now = clock()
         if (force) {
-            dao.forceTransition(eventKey, state.name, error, now)
+            dao.forceTransition(eventKey, state.name, error, now, attempts)
         } else {
-            dao.transition(eventKey, state.name, error, now)
+            dao.transition(eventKey, state.name, error, now, attempts)
         }
         return dao.get(eventKey)?.toDomain()
     }

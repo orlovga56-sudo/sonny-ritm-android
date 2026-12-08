@@ -375,7 +375,11 @@ class AlarmService : Service() {
             }
             IncomingAlarmDecision.IGNORE_DUPLICATE -> {
                 Log.d(TAG, "Duplicate start for ${request.eventKey} ignored, acknowledge the ringing session")
-                alarmFireLaunch { transition(request.eventKey, AlarmFireState.PLAYBACK_STARTED, null) }
+                // Only confirm playback started when there is actual playback
+                val currentPlayback = playback
+                if (currentPlayback != null && currentPlayback.isActive) {
+                    alarmFireLaunch { transition(request.eventKey, AlarmFireState.PLAYBACK_STARTED, null) }
+                }
             }
             IncomingAlarmDecision.IGNORE_QUIET -> {
                 Log.d(TAG, "Quiet wake ignored while alarm ${currentAlarmId} is ringing")
@@ -409,15 +413,16 @@ class AlarmService : Service() {
                 _dischargeOneShot(request)
             }
             is SessionStart.PlaybackFailed -> {
-                // Nothing is audible: say so on the notification instead of
-                // leaving a silent foreground service until the auto-stop. The
-                // retry path picks this occurrence up again from the journal.
+                // Nothing is audible: release all resources and retry.
                 acquireWakeLock()
+                val failedAttempt = request.attempts
+                releaseSession()
                 alarmFireLaunch {
                     transition(
                         request.eventKey,
                         AlarmFireState.RETRY_PENDING,
                         start.reason,
+                        attempts = failedAttempt,
                     )
                 }
                 AlarmRetryScheduler(this).armForEvent(
@@ -426,19 +431,21 @@ class AlarmService : Service() {
                     revision = request.model.scheduleRevision,
                     triggerAt = request.triggerAt,
                     startFull = request.startFull,
-                    attempts = request.attempts + 1,
+                    attempts = failedAttempt,
                 )
                 showSoundFailure(request.model, request.startFull, start.reason)
             }
             SessionStart.ForegroundRefused -> {
                 // Without a foreground notification the process may be killed
-                // and the alarm would silently fail; stop cleanly, never throw
-                // from onStartCommand. The retry receiver takes over from here.
+                // and the alarm would silently fail; release all resources and retry.
+                val failedAttempt = request.attempts
+                releaseSession()
                 alarmFireLaunch {
                     transition(
                         request.eventKey,
                         AlarmFireState.RETRY_PENDING,
                         "startForeground отклонён",
+                        attempts = failedAttempt,
                     )
                 }
                 AlarmRetryScheduler(this).armForEvent(
@@ -447,7 +454,7 @@ class AlarmService : Service() {
                     revision = request.model.scheduleRevision,
                     triggerAt = request.triggerAt,
                     startFull = request.startFull,
-                    attempts = request.attempts + 1,
+                    attempts = failedAttempt,
                 )
                 stopSelf()
             }

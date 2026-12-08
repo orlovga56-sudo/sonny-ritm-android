@@ -59,6 +59,7 @@ interface AlarmFireJournalRepository {
         state: ru.sonnyritm.app.core.alarm.AlarmFireState,
         error: String? = null,
         force: Boolean = false,
+        attempts: Int? = null,
     ): ru.sonnyritm.app.core.alarm.AlarmFireEvent?
 
     suspend fun unfinished(): List<ru.sonnyritm.app.core.alarm.AlarmFireEvent>

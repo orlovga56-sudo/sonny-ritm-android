@@ -98,7 +98,7 @@ class AlarmReceiver : BroadcastReceiver() {
             Log.d(TAG, "Snooze ignored: event ${snoozeEvent.eventKey} is already finished")
             return
         }
-        if (!startAlarmService(context, alarm, startFull = true, rampMs = null, event = snoozeEvent)) {
+        if (!startAlarmService(context, alarm, startFull = true, rampMs = null, event = snoozeEvent, attempt = AlarmFirePolicy.nextAttempt(snoozeEvent))) {
             NotificationHelper.alarmStartFailedNotification(context, alarm)
         }
     }
@@ -135,9 +135,11 @@ class AlarmReceiver : BroadcastReceiver() {
         }
         val attempt = AlarmFirePolicy.nextAttempt(event)
         val next = app.container.alarmFireJournal.beginAttempt(eventKey, AlarmFireState.SERVICE_START_REQUESTED) ?: return
-        val delay = AlarmFirePolicy.retryDelayMs(attempt)
-        if (!startAlarmService(context, alarm, startFull = event.startFull, rampMs = null, event = next)) {
-            app.container.alarmFireJournal.transition(eventKey, AlarmFireState.RETRY_PENDING, "Запуск сервиса отклонён", force = true)
+        // The retry to start is attempt `attempt`; the back-off is counted from
+        // the attempts that already started (the failed one).
+        val delay = AlarmFirePolicy.retryDelayMs(attempt - 1)
+        if (!startAlarmService(context, alarm, startFull = event.startFull, rampMs = null, event = next, attempt = attempt)) {
+            app.container.alarmFireJournal.transition(eventKey, AlarmFireState.RETRY_PENDING, "Запуск сервиса отклонён", force = true, attempts = attempt)
             // The retry is re-armed right here, from the retry receiver, so a
             // rejected start never leaves the occurrence without a next chance.
             AlarmRetryScheduler(context).arm(next, delay, Instant.now())
@@ -214,7 +216,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 Log.e(TAG, "Failed to schedule the next weekly occurrence of alarm $id", e)
             }
         }
-        val started = startAlarmService(context, alarm, startFull = true, rampMs = null, event = event)
+        val started = startAlarmService(context, alarm, startFull = true, rampMs = null, event = event, attempt = AlarmFirePolicy.nextAttempt(event))
         if (!started) {
             NotificationHelper.alarmStartFailedNotification(context, alarm)
         }
@@ -226,6 +228,7 @@ class AlarmReceiver : BroadcastReceiver() {
         startFull: Boolean,
         rampMs: Long?,
         event: AlarmFireEvent? = null,
+        attempt: Int = 1,
     ): Boolean {
         val serviceIntent = Intent(context, AlarmService::class.java).apply {
             action = AlarmService.ACTION_START
@@ -247,6 +250,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 putExtra("fireEventKey", it.eventKey)
                 putExtra("triggerAt", it.triggerAt)
                 putExtra("repeatWeekly", alarm.repeatWeekly)
+                putExtra("attempt", attempt)
             }
         }
         return try {

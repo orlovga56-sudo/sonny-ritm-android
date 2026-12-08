@@ -211,7 +211,7 @@ jobs:
         # and on the current target so Android 14 and Android 16 behaviour are
         # both covered. The job name stays `instrumentation` because publish
         # depends on it; the matrix expands it into two real runs.
-        api-level: [ 34, 36 ]
+        api-level: [ 29, 34, 36 ]
     name: instrumentation (API ${{ matrix.api-level }})
     steps:
       - uses: actions/checkout@v7

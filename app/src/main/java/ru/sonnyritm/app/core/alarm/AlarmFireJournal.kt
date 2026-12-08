@@ -117,16 +117,17 @@ object AlarmFirePolicy {
 
     /**
      * A duplicate broadcast may resume an unfinished event, but must never
-     * restart one that is already ringing or finished.
+     * restart one that is already ringing or finished. A queued occurrence is
+     * unfinished by definition: it waits for its turn and may be retried.
      */
     fun acceptsDelivery(event: AlarmFireEvent): Boolean = when (event.state) {
         AlarmFireState.SCHEDULED,
         AlarmFireState.RECEIVED,
         AlarmFireState.ACCEPTED,
         AlarmFireState.SERVICE_START_REQUESTED,
+        AlarmFireState.QUEUED,
         AlarmFireState.RETRY_PENDING,
         -> true
-        AlarmFireState.QUEUED,
         AlarmFireState.PLAYBACK_STARTED,
         AlarmFireState.COMPLETED,
         AlarmFireState.FAILED,

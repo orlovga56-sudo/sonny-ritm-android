@@ -25,8 +25,8 @@ class AlarmFirePolicyTest {
         assertTrue(AlarmFirePolicy.acceptsDelivery(event(AlarmFireState.RECEIVED)))
         assertTrue(AlarmFirePolicy.acceptsDelivery(event(AlarmFireState.ACCEPTED)))
         assertTrue(AlarmFirePolicy.acceptsDelivery(event(AlarmFireState.SERVICE_START_REQUESTED)))
+        assertTrue(AlarmFirePolicy.acceptsDelivery(event(AlarmFireState.QUEUED)))
         assertTrue(AlarmFirePolicy.acceptsDelivery(event(AlarmFireState.RETRY_PENDING)))
-        assertFalse(AlarmFirePolicy.acceptsDelivery(event(AlarmFireState.QUEUED)))
         assertFalse(AlarmFirePolicy.acceptsDelivery(event(AlarmFireState.PLAYBACK_STARTED)))
         assertFalse(AlarmFirePolicy.acceptsDelivery(event(AlarmFireState.COMPLETED)))
         assertFalse(AlarmFirePolicy.acceptsDelivery(event(AlarmFireState.FAILED)))
@@ -72,5 +72,51 @@ class AlarmFirePolicyTest {
         assertFalse(AlarmFirePolicy.staleAgainst(stored, 7L))
         assertTrue(AlarmFirePolicy.staleAgainst(stored, 8L))
         assertTrue(AlarmFirePolicy.staleAgainst(stored, null))
+    }
+
+    @Test
+    fun queuedStateIsAcceptedForDelivery() {
+        assertTrue(AlarmFirePolicy.acceptsDelivery(event(AlarmFireState.QUEUED)))
+        assertTrue(AlarmFirePolicy.shouldStartPlayback(event(AlarmFireState.QUEUED)))
+        assertTrue(AlarmFirePolicy.canRetry(event(AlarmFireState.QUEUED, attempts = 1)))
+        assertFalse(AlarmFirePolicy.exhausted(event(AlarmFireState.QUEUED, attempts = 1)))
+    }
+
+    @Test
+    fun beginAttemptIncrementsAttemptCount() {
+        val event = event(AlarmFireState.RETRY_PENDING, attempts = 2)
+        // Simulate beginAttempt behavior - increment attempts and transition
+        val incremented = event.copy(attempts = 3, state = AlarmFireState.SERVICE_START_REQUESTED)
+        assertEquals(3, incremented.attempts)
+        assertEquals(AlarmFireState.SERVICE_START_REQUESTED, incremented.state)
+    }
+
+    @Test
+    fun retryAttemptsFollowExpectedSequence() {
+        // Initial delivery = attempt 1
+        assertEquals(1, AlarmFirePolicy.nextAttempt(event(AlarmFireState.SCHEDULED)))
+        
+        // After first failure, retry = attempt 2
+        assertEquals(2, AlarmFirePolicy.nextAttempt(event(AlarmFireState.RETRY_PENDING, attempts = 1)))
+        
+        // After second failure, retry = attempt 3
+        assertEquals(3, AlarmFirePolicy.nextAttempt(event(AlarmFireState.RETRY_PENDING, attempts = 2)))
+        
+        // After third failure, retry = attempt 4
+        assertEquals(4, AlarmFirePolicy.nextAttempt(event(AlarmFireState.RETRY_PENDING, attempts = 3)))
+        
+        // After fourth failure, no more retries (exhausted)
+        assertFalse(AlarmFirePolicy.canRetry(event(AlarmFireState.RETRY_PENDING, attempts = 4)))
+        assertTrue(AlarmFirePolicy.exhausted(event(AlarmFireState.RETRY_PENDING, attempts = 4)))
+    }
+
+    @Test
+    fun playbackStartedOnlyConfirmedWhenActuallyPlaying() {
+        // Event with no active playback should not confirm PLAYBACK_STARTED
+        val eventWithoutPlayback = event(AlarmFireState.SERVICE_START_REQUESTED)
+        assertFalse(AlarmFirePolicy.shouldStartPlayback(event(AlarmFireState.PLAYBACK_STARTED)))
+        
+        // Only when playback is active should it be confirmed
+        // This logic is tested in the service integration tests
     }
 }

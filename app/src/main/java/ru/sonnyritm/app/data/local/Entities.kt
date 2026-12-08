@@ -261,13 +261,22 @@ interface AlarmFireEventDao {
     suspend fun get(eventKey: String): AlarmFireEventEntity?
 
     @Query(
-        "UPDATE alarm_fire_events SET state = :state, lastError = :error, updatedAt = :now " +
+        "UPDATE alarm_fire_events SET state = :state, lastError = :error, attempts = COALESCE(:attempts, attempts), updatedAt = :now " +
             "WHERE eventKey = :eventKey AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELED')",
     )
-    suspend fun transition(eventKey: String, state: String, error: String?, now: Long): Int
+    suspend fun transition(eventKey: String, state: String, error: String?, now: Long, attempts: Int?): Int
 
-    @Query("UPDATE alarm_fire_events SET state = :state, lastError = :error, updatedAt = :now WHERE eventKey = :eventKey")
-    suspend fun forceTransition(eventKey: String, state: String, error: String?, now: Long): Int
+    @Query("UPDATE alarm_fire_events SET state = :state, lastError = :error, attempts = COALESCE(:attempts, attempts), updatedAt = :now WHERE eventKey = :eventKey")
+    suspend fun forceTransition(eventKey: String, state: String, error: String?, now: Long, attempts: Int?): Int
+
+    @Query(
+        "UPDATE alarm_fire_events SET state = :state, attempts = attempts + 1, updatedAt = :now " +
+            "WHERE eventKey = :eventKey AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELED')"
+    )
+    suspend fun beginAttempt(eventKey: String, state: String, now: Long): Int
+
+    @Query("SELECT * FROM alarm_fire_events WHERE eventKey = :eventKey")
+    suspend fun getAfterUpdate(eventKey: String): AlarmFireEventEntity?
 
     @Query("UPDATE alarm_fire_events SET claimed = 1, state = :state, updatedAt = :now WHERE eventKey = :eventKey")
     suspend fun markClaimed(eventKey: String, state: String, now: Long): Int
@@ -276,7 +285,7 @@ interface AlarmFireEventDao {
         "UPDATE alarm_fire_events SET attempts = attempts + 1, state = :state, updatedAt = :now " +
             "WHERE eventKey = :eventKey",
     )
-    suspend fun beginAttempt(eventKey: String, state: String, now: Long): Int
+    suspend fun markAttempt(eventKey: String, state: String, now: Long): Int
 
     @Query(
         "SELECT * FROM alarm_fire_events WHERE state IN " +
