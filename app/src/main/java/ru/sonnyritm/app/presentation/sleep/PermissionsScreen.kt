@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Alarm
@@ -152,6 +153,28 @@ fun PermissionsScreen(
                 }
             }
             Spacer(Modifier.height(14.dp))
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        PermissionTitle(
+                            Icons.Rounded.Fullscreen,
+                            "Экран будильника поверх блокировки",
+                            "Нужно, чтобы будильник сам зажигал экран",
+                            state.permissions.fullScreenIntent,
+                        )
+                        Text(
+                            "Android 14+ может не открывать полноэкранный будильник без отдельного доступа. Без него сигнал и экран работают, но поверх блокировки может появиться только уведомление.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                        )
+                        SecondaryButton("Разрешить экран будильника", Modifier.fillMaxWidth()) {
+                            runCatching { context.startActivity(PermissionHelper.fullScreenIntentIntent(context)) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
 
             GlassCard(Modifier.fillMaxWidth()) {
                 Column {

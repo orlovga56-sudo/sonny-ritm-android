@@ -50,6 +50,21 @@ object PermissionHelper {
     fun notificationIntent(context: Context): Intent =
         Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
 
+    /**
+     * Android 14+ gates full-screen alarm screens behind a special access.
+     * Without it the alarm still rings and wakes the display, but the alarm
+     * screen may not open over the lock screen; only its notification shows.
+     */
+    fun fullScreenIntentIntent(context: Context): Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            Intent(
+                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                Uri.fromParts("package", context.packageName, null),
+            )
+        } else {
+            notificationIntent(context)
+        }
+
     fun batteryIntent(context: Context): Intent =
         Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
 }

@@ -31,8 +31,8 @@ android {
         applicationId = "ru.sonnyritm.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.4.11"
+        versionCode = 19
+        versionName = "1.4.12"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

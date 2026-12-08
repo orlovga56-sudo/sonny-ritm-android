@@ -5,6 +5,7 @@ import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -303,6 +304,19 @@ class AlarmServiceTest {
             SystemClock.sleep(1_000L)
             assertFalse("The screen must stay while its alarm rings", screen!!.isFinishing)
             assertTrue(AlarmService.isRunning)
+            val flags = screen.window.attributes.flags
+            assertTrue(
+                "The alarm screen must keep the display on",
+                flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0,
+            )
+            assertTrue(
+                "The alarm screen must turn the display on",
+                flags and WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON != 0,
+            )
+            assertTrue(
+                "The alarm screen must stay visible over the keyguard",
+                flags and WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED != 0,
+            )
             instrumentation.runOnMainSync { screen.finish() }
         } finally {
             instrumentation.removeMonitor(screenMonitor)

@@ -3,7 +3,9 @@ package ru.sonnyritm.app.presentation.alarm
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.RepeatMode
@@ -65,18 +67,10 @@ import ru.sonnyritm.app.core.design.Violet
  * session that [AlarmService] already runs for this exact alarm.
  */
 class AlarmActiveActivity : ComponentActivity() {
+    private var screenWakeLock: PowerManager.WakeLock? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
-        }
         // No requestDismissKeyguard() here on purpose: the alarm screen must be
         // fully usable over the keyguard (time, label, Stop and Snooze are
         // visible and tappable), but the device must stay locked. Dismissing
@@ -101,6 +95,8 @@ class AlarmActiveActivity : ComponentActivity() {
             finish()
             return
         }
+
+        turnScreenOnAndKeepItOn()
 
         setContent {
             SleepRhythmTheme {
@@ -141,11 +137,66 @@ class AlarmActiveActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (isRingingSession(intent.getLongExtra("alarmId", -1L))) {
+            turnScreenOnAndKeepItOn()
+        }
+    }
+
+    /**
+     * Turns the display on and keeps it on while the alarm screen is visible.
+     * `setTurnScreenOn` is the official API, but some vendors ignore it when
+     * the activity is opened from a full-screen notification; the bright wake
+     * lock is the same fallback the system clock uses, so the user never has
+     * to press the power button just to see and dismiss the alarm.
+     */
+    @Suppress("DEPRECATION")
+    private fun turnScreenOnAndKeepItOn() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+        )
+
+        releaseScreenWakeLock()
+        val power = getSystemService(POWER_SERVICE) as? PowerManager ?: return
+        val lock = power.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                PowerManager.ON_AFTER_RELEASE,
+            "SleepRhythm:AlarmScreen",
+        ).apply { setReferenceCounted(false) }
+        screenWakeLock = lock
+        runCatching { lock.acquire(SCREEN_WAKE_LOCK_TIMEOUT_MS) }
+            .onFailure { Log.w(TAG, "Alarm screen wake lock failed", it) }
+    }
+
+    private fun releaseScreenWakeLock() {
+        screenWakeLock?.let { lock ->
+            runCatching { if (lock.isHeld) lock.release() }
+                .onFailure { Log.w(TAG, "Alarm screen wake lock release failed", it) }
+        }
+        screenWakeLock = null
+    }
+
+    override fun onDestroy() {
+        releaseScreenWakeLock()
+        super.onDestroy()
+    }
+
     private fun isRingingSession(alarmId: Long): Boolean =
         alarmId > 0L && AlarmService.isRunning && AlarmService.currentAlarmId == alarmId
 
     private companion object {
         const val TAG = "AlarmActiveActivity"
+        /** Above the 15-minute ring limit, so the display cannot go dark early. */
+        const val SCREEN_WAKE_LOCK_TIMEOUT_MS = 20 * 60 * 1000L
     }
 }
 

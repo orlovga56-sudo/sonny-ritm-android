@@ -80,6 +80,7 @@ class AlarmService : Service() {
     private var player: MediaPlayer? = null
     private var enhancer: LoudnessEnhancer? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var screenWakeLock: PowerManager.WakeLock? = null
     private var alarm: Alarm? = null
     private val handler = Handler(Looper.getMainLooper())
     private val defaultRampMs = AlarmVolume.DEFAULT_RAMP_MS
@@ -251,6 +252,9 @@ class AlarmService : Service() {
     ): SessionStart {
         alarm = model
         sessionOwner = owner
+        // A new session (for example Smart Wake following a dismissed main
+        // alarm) must never inherit the previous screen wake lock.
+        releaseScreenWakeLock()
         currentAlarmId = if (owner == AlarmSessionOwner.REAL) model.id else -1L
         val alarmVolumeMuted = isAlarmStreamMuted()
         try {
@@ -274,6 +278,9 @@ class AlarmService : Service() {
             alarm = null
             return SessionStart.ForegroundRefused
         }
+        // A main alarm lights the display even before its full-screen intent
+        // reaches the activity. Smart Wake stays a quiet helper and never does.
+        if (owner == AlarmSessionOwner.REAL && startFull) acquireScreenWakeLock()
         val timer = if (owner == AlarmSessionOwner.TEST) testAutoStop else autoStop
         handler.removeCallbacks(timer)
         handler.postDelayed(timer, ringLimitMs)
@@ -526,6 +533,7 @@ class AlarmService : Service() {
         abandonAudioFocus()
         wakeLock?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
         wakeLock = null
+        releaseScreenWakeLock()
         sessionOwner = AlarmSessionOwner.NONE
         currentAlarmId = -1L
     }
@@ -648,6 +656,35 @@ class AlarmService : Service() {
             if (lock.isHeld) lock.release()
             lock.acquire(30 * 60 * 1000L)
         }.onFailure { Log.e(TAG, "WakeLock acquire failed", it) }
+    }
+
+    /**
+     * Turns the screen on for the main alarm and keeps it on until the session
+     * ends, matching the system clock. The full-screen intent is still the
+     * primary path; this wake lock covers devices that open the notification
+     * without waking the display.
+     */
+    @Suppress("DEPRECATION")
+    private fun acquireScreenWakeLock() {
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return
+        val lock = pm.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                PowerManager.ON_AFTER_RELEASE,
+            "SleepRhythm:AlarmScreen",
+        ).apply { setReferenceCounted(false) }
+        screenWakeLock?.let { old -> runCatching { if (old.isHeld) old.release() } }
+        screenWakeLock = lock
+        runCatching { lock.acquire(MAX_RING_MS + 60_000L) }
+            .onFailure { Log.e(TAG, "Screen wake lock acquire failed", it) }
+    }
+
+    private fun releaseScreenWakeLock() {
+        screenWakeLock?.let { lock ->
+            runCatching { if (lock.isHeld) lock.release() }
+                .onFailure { Log.w(TAG, "Screen wake lock release failed", it) }
+        }
+        screenWakeLock = null
     }
 
     /** @return true when the service holds audio focus (now or already). */
