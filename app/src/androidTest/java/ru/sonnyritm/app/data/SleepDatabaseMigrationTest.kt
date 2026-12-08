@@ -246,4 +246,35 @@ class SleepDatabaseMigrationTest {
         }
         migrated.close()
     }
+
+    @Test
+    fun migrate7To8AddsAlarmFireJournalWithoutTouchingAlarms() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase(databaseName)
+
+        val old = helper.createDatabase(databaseName, 7)
+        old.execSQL(
+            "INSERT INTO alarms (hour, minute, label, daysMask, soundKey, volume, gradual, windowMinutes, enabled, repeatWeekly, snoozeMinutes, lastTriggered, scheduleRevision, louder, fallbackSoundKey) " +
+                "VALUES (7, 30, 'Подъём', 1, 'dawn_light', 0.8, 1, 10, 1, 1, 10, NULL, 0, 0, 'dawn_light')"
+        )
+        old.close()
+
+        val migrated = helper.runMigrationsAndValidate(
+            databaseName,
+            8,
+            true,
+            SleepDatabase.MIGRATION_7_8,
+        )
+        migrated.query("SELECT hour, minute, label FROM alarms").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(7, cursor.getInt(0))
+            assertEquals(30, cursor.getInt(1))
+            assertEquals("Подъём", cursor.getString(2))
+        }
+        migrated.query("SELECT COUNT(*) FROM alarm_fire_events").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(0, cursor.getInt(0))
+        }
+        migrated.close()
+    }
 }

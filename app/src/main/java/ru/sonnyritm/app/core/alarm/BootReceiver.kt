@@ -28,6 +28,9 @@ class BootReceiver : BroadcastReceiver() {
                 app.container.alarmScheduler.rescheduleAll(
                     app.container.alarmRepository.getAlarms()
                 )
+                // Restore occurrences that were delivered before a crash or a
+                // reboot but never confirmed playback.
+                app.container.alarmFireRecovery.recover()
                 // The evening reminder lives only in AlarmManager memory: after
                 // a reboot or an app update it must be rebuilt from the
                 // persisted plan and the next enabled alarm.

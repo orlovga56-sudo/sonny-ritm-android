@@ -107,9 +107,12 @@ class AlarmActiveActivity : ComponentActivity() {
                     snoozeMinutes = snoozeMinutes,
                     canSnooze = mainAlarm,
                     onStop = {
-                        sendBroadcast(
-                            Intent(this, AlarmActionReceiver::class.java)
-                                .setAction(AlarmActionReceiver.ACTION_STOP)
+                        // The service owns the stop decision (it knows whether
+                        // this alarm is the ringing one or a queued one), so the
+                        // command goes straight to the service.
+                        startService(
+                            Intent(this, AlarmService::class.java)
+                                .setAction(AlarmService.ACTION_STOP)
                                 .putExtra("alarmId", alarmId),
                         )
                         // finish(), not finishAndRemoveTask(): the alarm screen

@@ -2,13 +2,18 @@ package ru.sonnyritm.app.data.repository
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import ru.sonnyritm.app.core.alarm.AlarmFireEvent
+import ru.sonnyritm.app.core.alarm.AlarmFireState
 import ru.sonnyritm.app.data.local.AlarmDao
+import ru.sonnyritm.app.data.local.AlarmFireEventDao
+import ru.sonnyritm.app.data.local.AlarmFireEventEntity
 import ru.sonnyritm.app.data.local.SleepDao
 import ru.sonnyritm.app.data.local.WellbeingDao
 import ru.sonnyritm.app.domain.model.Alarm
 import ru.sonnyritm.app.domain.model.SleepNight
 import ru.sonnyritm.app.domain.model.SleepStats
 import ru.sonnyritm.app.domain.model.Wellbeing
+import ru.sonnyritm.app.domain.repository.AlarmFireJournalRepository
 import ru.sonnyritm.app.domain.repository.AlarmRepository
 import ru.sonnyritm.app.domain.repository.SleepRepository
 import ru.sonnyritm.app.domain.repository.WellbeingRepository
@@ -84,6 +89,87 @@ class AlarmRepositoryImpl(private val dao: AlarmDao) : AlarmRepository {
 
     override suspend fun markTriggered(id: Long, at: Instant) = dao.markTriggered(id, at.toEpochMilli())
 }
+
+class AlarmFireJournalRepositoryImpl(
+    private val dao: AlarmFireEventDao,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : AlarmFireJournalRepository {
+    override suspend fun recordScheduled(event: AlarmFireEvent) {
+        // A scheduling attempt is only a token: never overwrite a row that has
+        // already progressed to delivery or playback.
+        dao.insertIfAbsent(event.toEntity())
+    }
+
+    override suspend fun begin(event: AlarmFireEvent): AlarmFireEvent {
+        dao.insertIfAbsent(event.toEntity())
+        return dao.get(event.eventKey)?.toDomain() ?: event
+    }
+
+    override suspend fun get(eventKey: String): AlarmFireEvent? = dao.get(eventKey)?.toDomain()
+
+    override suspend fun markClaimed(eventKey: String, state: AlarmFireState): AlarmFireEvent? {
+        dao.markClaimed(eventKey, state.name, clock())
+        return dao.get(eventKey)?.toDomain()
+    }
+
+    override suspend fun beginAttempt(eventKey: String, state: AlarmFireState): AlarmFireEvent? {
+        dao.beginAttempt(eventKey, state.name, clock())
+        return dao.get(eventKey)?.toDomain()
+    }
+
+    override suspend fun transition(
+        eventKey: String,
+        state: AlarmFireState,
+        error: String?,
+        force: Boolean,
+    ): AlarmFireEvent? {
+        val now = clock()
+        if (force) {
+            dao.forceTransition(eventKey, state.name, error, now)
+        } else {
+            dao.transition(eventKey, state.name, error, now)
+        }
+        return dao.get(eventKey)?.toDomain()
+    }
+
+    override suspend fun unfinished(): List<AlarmFireEvent> = dao.unfinished().map { it.toDomain() }
+
+    override suspend fun ringingBefore(before: Instant): List<AlarmFireEvent> =
+        dao.ringingBefore(before.toEpochMilli()).map { it.toDomain() }
+
+    override suspend fun recent(limit: Int): List<AlarmFireEvent> =
+        dao.recent(limit).map { it.toDomain() }
+
+    override suspend fun prune(keep: Int) = dao.prune(keep)
+}
+
+private fun AlarmFireEvent.toEntity(): AlarmFireEventEntity = AlarmFireEventEntity(
+    eventKey = eventKey,
+    alarmId = alarmId,
+    scheduleRevision = scheduleRevision,
+    triggerAt = triggerAt,
+    startFull = startFull,
+    state = state.name,
+    attempts = attempts,
+    claimed = claimed,
+    lastError = lastError,
+    createdAt = createdAt,
+    updatedAt = updatedAt,
+)
+
+private fun AlarmFireEventEntity.toDomain(): AlarmFireEvent = AlarmFireEvent(
+    eventKey = eventKey,
+    alarmId = alarmId,
+    scheduleRevision = scheduleRevision,
+    triggerAt = triggerAt,
+    startFull = startFull,
+    state = runCatching { AlarmFireState.valueOf(state) }.getOrDefault(AlarmFireState.FAILED),
+    attempts = attempts,
+    claimed = claimed,
+    lastError = lastError,
+    createdAt = createdAt,
+    updatedAt = updatedAt,
+)
 
 class WellbeingRepositoryImpl(private val dao: WellbeingDao) : WellbeingRepository {
     override fun observeAll(): Flow<List<Wellbeing>> = dao.observeAll().map { list -> list.map { it.toDomain() } }

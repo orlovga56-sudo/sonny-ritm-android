@@ -14,6 +14,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import ru.sonnyritm.app.core.alarm.AlarmFireRecovery
+import ru.sonnyritm.app.core.alarm.AlarmFireState
+import ru.sonnyritm.app.core.alarm.AlarmFireEvent
+import ru.sonnyritm.app.core.alarm.AlarmRetryScheduler
 import ru.sonnyritm.app.core.alarm.AlarmScheduler
 import ru.sonnyritm.app.core.notifications.NotificationHelper
 import ru.sonnyritm.app.core.tracking.SleepAggregationWorker
@@ -23,6 +27,7 @@ import ru.sonnyritm.app.data.backup.BackupRecoveryResult
 import ru.sonnyritm.app.data.healthconnect.HealthConnectManager
 import ru.sonnyritm.app.data.local.SleepDatabase
 import ru.sonnyritm.app.data.preferences.SettingsRepositoryImpl
+import ru.sonnyritm.app.data.repository.AlarmFireJournalRepositoryImpl
 import ru.sonnyritm.app.data.repository.AlarmRepositoryImpl
 import ru.sonnyritm.app.data.repository.SleepRepositoryImpl
 import ru.sonnyritm.app.data.repository.WellbeingRepositoryImpl
@@ -33,6 +38,7 @@ import ru.sonnyritm.app.domain.model.SleepInterval
 import ru.sonnyritm.app.domain.model.SleepNight
 import ru.sonnyritm.app.domain.model.SleepSource
 import ru.sonnyritm.app.domain.model.UserSettings
+import ru.sonnyritm.app.domain.repository.AlarmFireJournalRepository
 import ru.sonnyritm.app.domain.repository.AlarmRepository
 import ru.sonnyritm.app.domain.repository.HealthConnectRepository
 import ru.sonnyritm.app.domain.repository.SettingsRepository
@@ -69,9 +75,13 @@ class AppContainer(context: Context) {
     val sleepRepository: SleepRepository = SleepRepositoryImpl(database.sleepDao(), database.wellbeingDao())
     val alarmRepository: AlarmRepository = AlarmRepositoryImpl(database.alarmDao())
     val wellbeingRepository: WellbeingRepository = WellbeingRepositoryImpl(database.wellbeingDao())
+    val alarmFireJournal: AlarmFireJournalRepository = AlarmFireJournalRepositoryImpl(database.alarmFireEventDao())
+    val alarmRetryScheduler: AlarmRetryScheduler = AlarmRetryScheduler(appContext)
     val settingsRepository: SettingsRepository = SettingsRepositoryImpl(appContext)
     val usageTracker = UsageStatsSleepTracker(appContext)
-    val alarmScheduler = AlarmScheduler(appContext)
+    val alarmScheduler = AlarmScheduler(appContext) { event ->
+        alarmScope.launch { runCatching { alarmFireJournal.recordScheduled(event) } }
+    }
     val healthConnect: HealthConnectRepository = HealthConnectManager(appContext)
     val backupManager = BackupManager(
         context = appContext,
@@ -83,6 +93,10 @@ class AppContainer(context: Context) {
     private val _startupState = MutableStateFlow<AppStartupState>(AppStartupState.Checking)
     val startupState: StateFlow<AppStartupState> = _startupState.asStateFlow()
     private val startupMutex = Mutex()
+
+    /** Background scope for journal writes triggered from non-suspend code paths. */
+    private val alarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val alarmFireRecovery: AlarmFireRecovery = AlarmFireRecovery(alarmFireJournal, alarmRetryScheduler)
 
     suspend fun currentSettings(): UserSettings = settingsRepository.settings.first()
 
@@ -117,6 +131,13 @@ class AppContainer(context: Context) {
         val settings = currentSettings()
         if (settings.useAutomaticTracking) detectAndSave()
         rescheduleAlarms()
+        // Repair occurrences that were delivered but never confirmed after a
+        // restart, reboot or a refused foreground start.
+        try {
+            alarmFireRecovery.recover()
+        } catch (e: Exception) {
+            Log.e("SleepRhythmApp", "Alarm fire recovery failed", e)
+        }
         _startupState.value = AppStartupState.Ready
         _startupState.value
     }

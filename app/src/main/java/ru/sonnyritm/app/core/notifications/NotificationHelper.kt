@@ -93,7 +93,7 @@ object NotificationHelper {
         // notification can never stop or snooze a different, newer alarm.
         val stop = Intent(context, AlarmActionReceiver::class.java).setAction(AlarmActionReceiver.ACTION_STOP)
             .putExtra("alarmId", alarm.id)
-        val stopPi = PendingIntent.getBroadcast(
+        val stopPi = PendingIntent.getService(
             context,
             alarm.id.toInt() + 100,
             stop,

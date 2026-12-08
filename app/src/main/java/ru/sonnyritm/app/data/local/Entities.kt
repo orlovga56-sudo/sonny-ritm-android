@@ -81,6 +81,31 @@ data class AlarmEntity(
     val scheduleRevision: Int = 0,
 )
 
+/**
+ * Durable journal of one alarm occurrence: from scheduling and broadcast
+ * delivery through confirmed playback up to completion or a terminal failure.
+ *
+ * It exists because `startForegroundService()` returning normally proves
+ * nothing: the process may be killed, `startForeground()` may be refused or the
+ * melody may fail to open. The journal lets the receiver retry the same event
+ * safely and makes duplicates detectable after a process restart.
+ */
+@Entity(tableName = "alarm_fire_events")
+data class AlarmFireEventEntity(
+    @PrimaryKey val eventKey: String,
+    val alarmId: Long,
+    val scheduleRevision: Long,
+    val triggerAt: Long,
+    val startFull: Boolean,
+    val state: String,
+    val attempts: Int,
+    /** True once the AlarmDao occurrence claim has been persisted for this event. */
+    val claimed: Boolean,
+    val lastError: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
 @Entity(tableName = "wellbeing")
 data class WellbeingEntity(
     @PrimaryKey val date: String,
@@ -225,6 +250,52 @@ interface BackupRestoreJournalDao {
 
     @Query("DELETE FROM backup_restore_journal")
     suspend fun clear()
+}
+
+@Dao
+interface AlarmFireEventDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(event: AlarmFireEventEntity): Long
+
+    @Query("SELECT * FROM alarm_fire_events WHERE eventKey = :eventKey")
+    suspend fun get(eventKey: String): AlarmFireEventEntity?
+
+    @Query(
+        "UPDATE alarm_fire_events SET state = :state, lastError = :error, updatedAt = :now " +
+            "WHERE eventKey = :eventKey AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELED')",
+    )
+    suspend fun transition(eventKey: String, state: String, error: String?, now: Long): Int
+
+    @Query("UPDATE alarm_fire_events SET state = :state, lastError = :error, updatedAt = :now WHERE eventKey = :eventKey")
+    suspend fun forceTransition(eventKey: String, state: String, error: String?, now: Long): Int
+
+    @Query("UPDATE alarm_fire_events SET claimed = 1, state = :state, updatedAt = :now WHERE eventKey = :eventKey")
+    suspend fun markClaimed(eventKey: String, state: String, now: Long): Int
+
+    @Query(
+        "UPDATE alarm_fire_events SET attempts = attempts + 1, state = :state, updatedAt = :now " +
+            "WHERE eventKey = :eventKey",
+    )
+    suspend fun beginAttempt(eventKey: String, state: String, now: Long): Int
+
+    @Query(
+        "SELECT * FROM alarm_fire_events WHERE state IN " +
+            "('RECEIVED', 'ACCEPTED', 'SERVICE_START_REQUESTED', 'QUEUED', 'RETRY_PENDING') " +
+            "ORDER BY updatedAt DESC",
+    )
+    suspend fun unfinished(): List<AlarmFireEventEntity>
+
+    @Query("SELECT * FROM alarm_fire_events ORDER BY updatedAt DESC LIMIT :limit")
+    suspend fun recent(limit: Int): List<AlarmFireEventEntity>
+
+    @Query("SELECT * FROM alarm_fire_events WHERE state = 'PLAYBACK_STARTED' AND updatedAt < :before")
+    suspend fun ringingBefore(before: Long): List<AlarmFireEventEntity>
+
+    @Query(
+        "DELETE FROM alarm_fire_events WHERE eventKey NOT IN " +
+            "(SELECT eventKey FROM alarm_fire_events ORDER BY updatedAt DESC LIMIT :keep)",
+    )
+    suspend fun prune(keep: Int)
 }
 
 @Dao

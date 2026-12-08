@@ -12,8 +12,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AlarmEntity::class,
         WellbeingEntity::class,
         BackupRestoreJournalEntity::class,
+        AlarmFireEventEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class SleepDatabase : RoomDatabase() {
@@ -21,6 +22,7 @@ abstract class SleepDatabase : RoomDatabase() {
     abstract fun alarmDao(): AlarmDao
     abstract fun wellbeingDao(): WellbeingDao
     abstract fun backupRestoreJournalDao(): BackupRestoreJournalDao
+    abstract fun alarmFireEventDao(): AlarmFireEventDao
 
     companion object {
         /**
@@ -127,6 +129,39 @@ abstract class SleepDatabase : RoomDatabase() {
             }
         }
 
-        val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+        /**
+         * Durable alarm-fire journal. It only adds a table: every existing
+         * alarm, night and setting is preserved untouched. Rows are created
+         * from the next scheduled occurrence onwards.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `alarm_fire_events` (" +
+                        "`eventKey` TEXT NOT NULL, " +
+                        "`alarmId` INTEGER NOT NULL, " +
+                        "`scheduleRevision` INTEGER NOT NULL, " +
+                        "`triggerAt` INTEGER NOT NULL, " +
+                        "`startFull` INTEGER NOT NULL, " +
+                        "`state` TEXT NOT NULL, " +
+                        "`attempts` INTEGER NOT NULL, " +
+                        "`claimed` INTEGER NOT NULL, " +
+                        "`lastError` TEXT, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`eventKey`))"
+                )
+            }
+        }
+
+        val ALL = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8,
+        )
     }
 }

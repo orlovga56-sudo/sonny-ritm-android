@@ -208,8 +208,7 @@ fun AppRoot(viewModel: MainViewModel, state: AppUiState) {
                     state = state,
                     onBack = { nav.popBackStack() },
                     onRefresh = {
-                        viewModel.refreshPermissions()
-                        viewModel.refreshHealth()
+                        viewModel.refreshDiagnostics()
                     },
                 )
             }

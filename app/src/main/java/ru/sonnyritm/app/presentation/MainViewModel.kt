@@ -52,6 +52,8 @@ data class AppUiState(
     val message: String? = null,
     /** Non-null while startup recovery failed and new writes are blocked. */
     val startupBlockedMessage: String? = null,
+    /** Recent durable alarm fire events, newest first. */
+    val fireEvents: List<ru.sonnyritm.app.core.alarm.AlarmFireEvent> = emptyList(),
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -84,6 +86,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             container.alarmRepository.observeAlarms().collect { alarms ->
                 refreshAlarms(alarms)
             }
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(fireEvents = container.alarmFireJournal.recent(15)) }
         }
         refreshPermissions()
         refreshHealth()
@@ -164,6 +169,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPermissions() {
         _ui.update { it.copy(permissions = PermissionHelper.state(getApplication())) }
+    }
+
+    /** Refreshes the durable alarm-fire journal shown in the diagnostics. */
+    fun refreshAlarmEvents() {
+        viewModelScope.launch {
+            _ui.update { it.copy(fireEvents = container.alarmFireJournal.recent(15)) }
+        }
+    }
+
+    fun refreshDiagnostics() {
+        refreshAlarmEvents()
+        refreshPermissions()
+        refreshHealth()
     }
 
     fun refreshHealth() {

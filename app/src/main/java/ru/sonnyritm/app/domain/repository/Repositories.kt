@@ -36,6 +36,40 @@ interface AlarmRepository {
     suspend fun markTriggered(id: Long, at: Instant)
 }
 
+/**
+ * Durable lifecycle of one alarm occurrence. It is intentionally independent
+ * of the ringing service: the service may never start, may be killed, or may be
+ * replaced by a newer request, while the journal keeps the truth.
+ */
+interface AlarmFireJournalRepository {
+    /** Best-effort record that an occurrence was handed to AlarmManager. */
+    suspend fun recordScheduled(event: ru.sonnyritm.app.core.alarm.AlarmFireEvent)
+
+    /** Inserts the event unless it already exists; returns the stored record. */
+    suspend fun begin(event: ru.sonnyritm.app.core.alarm.AlarmFireEvent): ru.sonnyritm.app.core.alarm.AlarmFireEvent
+
+    suspend fun get(eventKey: String): ru.sonnyritm.app.core.alarm.AlarmFireEvent?
+
+    suspend fun markClaimed(eventKey: String, state: ru.sonnyritm.app.core.alarm.AlarmFireState): ru.sonnyritm.app.core.alarm.AlarmFireEvent?
+
+    suspend fun beginAttempt(eventKey: String, state: ru.sonnyritm.app.core.alarm.AlarmFireState): ru.sonnyritm.app.core.alarm.AlarmFireEvent?
+
+    suspend fun transition(
+        eventKey: String,
+        state: ru.sonnyritm.app.core.alarm.AlarmFireState,
+        error: String? = null,
+        force: Boolean = false,
+    ): ru.sonnyritm.app.core.alarm.AlarmFireEvent?
+
+    suspend fun unfinished(): List<ru.sonnyritm.app.core.alarm.AlarmFireEvent>
+
+    suspend fun ringingBefore(before: Instant): List<ru.sonnyritm.app.core.alarm.AlarmFireEvent>
+
+    suspend fun recent(limit: Int = 20): List<ru.sonnyritm.app.core.alarm.AlarmFireEvent>
+
+    suspend fun prune(keep: Int = 80)
+}
+
 interface WellbeingRepository {
     fun observeAll(): Flow<List<Wellbeing>>
     suspend fun get(date: LocalDate): Wellbeing?

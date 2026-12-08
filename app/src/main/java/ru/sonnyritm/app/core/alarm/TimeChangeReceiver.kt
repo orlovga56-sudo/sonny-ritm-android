@@ -26,7 +26,9 @@ class TimeChangeReceiver : BroadcastReceiver() {
                 )
                 // A manual clock change or a time-zone switch shifts every
                 // absolute trigger: rebuild the evening reminder for the new
-                // wall clock as well.
+                // wall clock as well. Occurrences of the shifted events stay
+                // repaired through the same durable journal.
+                app.container.alarmFireRecovery.recover()
                 EveningReminderRestorer.restore(context)
             } catch (e: Exception) {
                 Log.e("TimeChangeReceiver", "Failed to reschedule alarms after time change", e)

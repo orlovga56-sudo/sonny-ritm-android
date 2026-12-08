@@ -63,8 +63,9 @@ class AlarmActionReceiver : BroadcastReceiver() {
     private fun stopRingingSession(context: Context, alarmId: Long) {
         val ringingId = AlarmService.currentAlarmId
         when {
-            alarmId > 0L && AlarmService.isRunning && ringingId == alarmId ->
-                context.stopService(Intent(context, AlarmService::class.java))
+            alarmId > 0L && AlarmService.isRunning &&
+                (ringingId == alarmId || AlarmService.isQueuedAlarm(alarmId)) ->
+                context.startService(Intent(context, AlarmService::class.java).setAction(AlarmService.ACTION_STOP).putExtra("alarmId", alarmId))
             AlarmService.isRunning ->
                 Log.d(TAG, "Stop ignored: alarm $alarmId is not the ringing session ($ringingId)")
             else ->

@@ -16,7 +16,15 @@ data class ScheduleOutcome(
     val warning: String? = null,
 )
 
-class AlarmScheduler(private val context: Context) {
+class AlarmScheduler(
+    private val context: Context,
+    /**
+     * Best-effort journal callback. Registering a PendingIntent proves nothing
+     * about actual delivery, so the event starts in [AlarmFireState.SCHEDULED]
+     * and is only advanced by the receiver/service.
+     */
+    private val onScheduled: (AlarmFireEvent) -> Unit = {},
+) {
     private val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
     fun canScheduleExact(): Boolean =
@@ -77,6 +85,11 @@ class AlarmScheduler(private val context: Context) {
                     )
                 }
             }
+        }
+        // The occurrence is registered, but the journal keeps the truth about
+        // delivery: a token alone must never be treated as a ringing alarm.
+        if (alarm.enabled) {
+            onScheduled(AlarmFireEvent.main(alarm.id, trigger.toEpochMilli(), alarm.scheduleRevision, startFull = true))
         }
         return ScheduleOutcome(
             triggerAt = trigger,
@@ -167,6 +180,7 @@ class AlarmScheduler(private val context: Context) {
             putExtra("minute", alarm.minute)
             putExtra("wakeMinutes", alarm.windowMinutes)
             putExtra("snoozeMinutes", alarm.snoozeMinutes)
+            putExtra("triggerAt", trigger.toEpochMilli())
         }
         val operation = PendingIntent.getBroadcast(
             context,
@@ -184,6 +198,14 @@ class AlarmScheduler(private val context: Context) {
             }
         }
         manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger.toEpochMilli(), operation)
+        // A snooze is a scheduled occurrence of the same alarm: it must be
+        // journaled like any other event so a failed retry is visible in health
+        // instead of being silently dropped.
+        val snoozeEvent = AlarmFireEvent.snooze(alarm.id, trigger.toEpochMilli(), alarm.scheduleRevision, now = now.toEpochMilli())
+        try {
+            onScheduled(snoozeEvent)
+        } catch (_: Exception) {
+        }
     }
 
     private fun pendingIntent(alarm: Alarm, trigger: Instant): PendingIntent {

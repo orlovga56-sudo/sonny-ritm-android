@@ -324,6 +324,14 @@ private fun buildDiagnostics(context: Context, state: AppUiState): List<Diagnost
             "Оценка по событиям экрана, не медицинское измерение фаз сна",
             null,
         ),
+        DiagnosticItem(
+            "Журнал событий сигнала",
+            state.fireEvents.joinToString("; ") { event ->
+                "${event.eventKey} → ${event.state}" +
+                    (event.lastError?.let { " (ошибка: $it)" } ?: "")
+            }.ifBlank { "Нет записанных событий" },
+            null,
+        ),
     )
 }
 
