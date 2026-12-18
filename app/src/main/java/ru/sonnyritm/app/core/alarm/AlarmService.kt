@@ -17,6 +17,9 @@ import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import ru.sonnyritm.app.SleepRhythmApp
 import ru.sonnyritm.app.core.notifications.NotificationHelper
@@ -24,6 +27,32 @@ import ru.sonnyritm.app.domain.model.Alarm
 import ru.sonnyritm.app.domain.model.AlarmSoundRef
 import ru.sonnyritm.app.domain.model.BuiltInAlarmSounds
 import ru.sonnyritm.app.domain.repository.AlarmFireJournalRepository
+
+/** Whether a session shows the alarm screen and whether it is the quiet Smart Wake phase. */
+internal data class AlarmSessionPresentation(val fullScreen: Boolean, val quietWake: Boolean)
+
+/**
+ * Real sessions (including the Smart Wake ramp) wake the screen and post a
+ * full-screen alarm notification; only the quiet Smart Wake ramp asks for the
+ * stop-only UI. The self-check stays in the background.
+ */
+internal fun alarmSessionPresentation(owner: AlarmSessionOwner, startFull: Boolean): AlarmSessionPresentation {
+    val real = owner == AlarmSessionOwner.REAL
+    return AlarmSessionPresentation(fullScreen = real, quietWake = real && !startFull)
+}
+
+/** The real alarm session that currently owns the alarm screen. */
+data class ActiveAlarmSession(
+    val alarmId: Long,
+    val label: String,
+    val hour: Int,
+    val minute: Int,
+    val snoozeMinutes: Int,
+    val scheduleRevision: Long,
+    val quietWake: Boolean,
+    /** Auto-stop limit of this session; the screen keeps its wake lock at least this long. */
+    val ringLimitMs: Long,
+)
 
 class AlarmService : Service() {
     companion object {
@@ -58,6 +87,8 @@ class AlarmService : Service() {
         @Volatile var lastPlaybackStarted: Boolean = false
         @Volatile var lastFocusAcquired: Boolean = false
         @Volatile var lastLoudnessApplied: Boolean = false
+        @Volatile var lastScreenWakeAcquired: Boolean = false
+            private set
 
         /**
          * The single observable channel of the self-check. The UI collects it;
@@ -66,6 +97,15 @@ class AlarmService : Service() {
          */
         val testState: kotlinx.coroutines.flow.StateFlow<AlarmTestState>
             get() = AlarmTestStateHolder.state
+
+        private val _activeAlarm = MutableStateFlow<ActiveAlarmSession?>(null)
+
+        /**
+         * The ringing real session, so an already-open alarm screen can follow
+         * a quiet-wake → main-alarm transition without relying on a new
+         * full-screen intent being delivered.
+         */
+        val activeAlarm: StateFlow<ActiveAlarmSession?> = _activeAlarm.asStateFlow()
 
         /** Alarm ids that are queued behind the alarm that is playing right now. */
         val queuedAlarmIds: MutableSet<Long> = mutableSetOf()
@@ -120,7 +160,7 @@ class AlarmService : Service() {
     private var currentTriggerAt: Long = -1L
     /** True for a main alarm (as opposed to a quiet Smart Wake ramp). */
     private var currentRepeatWeekly: Boolean = true
-    /** True when the owning session is a full alarm that may turn the screen on. */
+    /** True for a full-volume main alarm (not a quiet Smart Wake ramp). */
     private var currentStartFull: Boolean = false
 
     /** Real alarms waiting for their turn behind the alarm that is playing now. */
@@ -141,7 +181,7 @@ class AlarmService : Service() {
     /** Hard limit for a real alarm session. */
     private val autoStop = Runnable {
         Log.w(TAG, "Alarm reached the ${MAX_RING_MS / 60_000} min limit and was stopped")
-        stopRealSession()
+        stopRealSession(clearActiveAlarm = queuedSessions.isEmpty())
         stopSelfWhenIdle()
     }
 
@@ -238,6 +278,8 @@ class AlarmService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        lastScreenWakeAcquired = false
+        _activeAlarm.value = null
         NotificationHelper.ensureChannels(this)
     }
 
@@ -363,7 +405,7 @@ class AlarmService : Service() {
                 // A real alarm that beats the self-check ends the check first: its
                 // countdown must never start playback on top of the real alarm.
                 if (testRunning) finishTest(error = AlarmTestEvaluator.ERROR_REAL_ALARM_FIRED)
-                stopRealSession()
+                stopRealSession(clearActiveAlarm = false)
                 beginRealSession(request)
             }
             IncomingAlarmDecision.ENQUEUE -> {
@@ -397,17 +439,22 @@ class AlarmService : Service() {
         // A new session (for example Smart Wake following a dismissed main
         // alarm) must never inherit the previous screen wake lock.
         releaseScreenWakeLock()
+        val ringLimitMs = MAX_RING_MS + if (request.startFull) 0L else request.rampMs
         val start = startAlarmSession(
             request.model,
             owner = AlarmSessionOwner.REAL,
             startFull = request.startFull,
-            ringLimitMs = MAX_RING_MS + if (request.startFull) 0L else request.rampMs,
+            ringLimitMs = ringLimitMs,
             event = request,
         )
         when (start) {
             is SessionStart.Started -> {
                 acquireWakeLock()
-                if (request.startFull) acquireScreenWakeLock()
+                // Every real alarm session wakes the display, including the
+                // quiet Smart Wake ramp; only the self-check stays in the back.
+                // The screen lock lives as long as the session itself, whose
+                // ramp can extend the auto-stop beyond the plain ring limit.
+                acquireScreenWakeLock(ringLimitMs)
                 alarmFireLaunch { transition(request.eventKey, AlarmFireState.PLAYBACK_STARTED, null) }
                 AlarmRetryScheduler(this).cancel(request.eventKey)
                 _dischargeOneShot(request)
@@ -433,7 +480,13 @@ class AlarmService : Service() {
                     startFull = request.startFull,
                     attempts = failedAttempt,
                 )
-                showSoundFailure(request.model, request.startFull, start.reason)
+                val failurePresentation = alarmSessionPresentation(AlarmSessionOwner.REAL, request.startFull)
+                showSoundFailure(
+                    request.model,
+                    fullScreen = failurePresentation.fullScreen,
+                    quietWake = failurePresentation.quietWake,
+                    reason = start.reason,
+                )
             }
             SessionStart.ForegroundRefused -> {
                 // Without a foreground notification the process may be killed
@@ -464,7 +517,9 @@ class AlarmService : Service() {
     private fun stopAlarmFor(id: Long) {
         val isCurrent = currentEventKey != null && alarm?.id == id
         if (isCurrent) {
-            stopRealSession()
+            // A queued alarm takes over immediately: keep the published session
+            // until the replacement is ready so the open alarm screen follows it.
+            stopRealSession(clearActiveAlarm = queuedSessions.isEmpty())
             stopSelfWhenIdle()
             return
         }
@@ -494,7 +549,7 @@ class AlarmService : Service() {
     }
 
     /** Ends the real session that currently owns the player. */
-    private fun stopRealSession() {
+    private fun stopRealSession(clearActiveAlarm: Boolean = true) {
         val key = currentEventKey
         if (key != null) {
             alarmFireLaunch { transition(key, AlarmFireState.COMPLETED, "Остановлено пользователем или сервисом") }
@@ -504,7 +559,7 @@ class AlarmService : Service() {
         sessionOwner = AlarmSessionOwner.NONE
         currentAlarmId = -1L
         currentStartFull = false
-        releaseSession()
+        releaseSession(clearActiveAlarm)
     }
 
     // ------------------------------------------------------------------
@@ -719,6 +774,23 @@ class AlarmService : Service() {
             currentAlarmId = -1L
         }
         val alarmVolumeMuted = isAlarmStreamMuted()
+        val presentation = alarmSessionPresentation(owner, startFull)
+        val isRealAlarm = presentation.fullScreen
+        val quietWake = presentation.quietWake
+        if (isRealAlarm) {
+            // Publish before the notification: its full-screen intent may open
+            // the alarm screen immediately.
+            _activeAlarm.value = ActiveAlarmSession(
+                alarmId = model.id,
+                label = model.label,
+                hour = model.hour,
+                minute = model.minute,
+                snoozeMinutes = model.snoozeMinutes,
+                scheduleRevision = model.scheduleRevision,
+                quietWake = quietWake,
+                ringLimitMs = ringLimitMs,
+            )
+        }
         try {
             startForeground(
                 NotificationHelper.ALARM_NOTIFICATION_ID,
@@ -726,11 +798,12 @@ class AlarmService : Service() {
                     this,
                     model,
                     alarmVolumeMuted,
-                    // A Smart Wake ramp is a quiet helper: it must not turn the
-                    // screen on or open the alarm screen before the main alarm.
-                    fullScreen = startFull,
-                    soundFallback = false,
+                    // Real alarms, including the quiet Smart Wake ramp, open the
+                    // alarm screen over the keyguard; the self-check never does.
+                    fullScreen = isRealAlarm,
+                    quietWake = quietWake,
                     selfCheck = owner == AlarmSessionOwner.TEST,
+                    soundFallback = false,
                 ),
             )
         } catch (e: Exception) {
@@ -749,7 +822,13 @@ class AlarmService : Service() {
         if (outcome.started && outcome.fallbackUsed) {
             // The selected melody disappeared: keep the user informed through
             // the same foreground notification instead of going silent.
-            updateNotification(model, alarmVolumeMuted, startFull, soundFallback = true)
+            updateNotification(
+                model,
+                alarmVolumeMuted,
+                fullScreen = isRealAlarm,
+                quietWake = quietWake,
+                soundFallback = true,
+            )
         }
         return if (outcome.started) {
             SessionStart.Started(outcome.fallbackUsed)
@@ -761,7 +840,8 @@ class AlarmService : Service() {
     private fun updateNotification(
         model: Alarm,
         alarmVolumeMuted: Boolean,
-        startFull: Boolean,
+        fullScreen: Boolean,
+        quietWake: Boolean,
         soundFallback: Boolean = false,
         soundFailed: Boolean = false,
     ) {
@@ -772,7 +852,8 @@ class AlarmService : Service() {
                     this,
                     model,
                     alarmVolumeMuted,
-                    fullScreen = startFull,
+                    fullScreen = fullScreen,
+                    quietWake = quietWake,
                     soundFallback = soundFallback,
                     soundFailed = soundFailed,
                 ),
@@ -780,16 +861,27 @@ class AlarmService : Service() {
         }.onFailure { Log.w(TAG, "Could not update the alarm notification", it) }
     }
 
-    private fun showSoundFailure(model: Alarm, startFull: Boolean, reason: String) {
+    private fun showSoundFailure(model: Alarm, fullScreen: Boolean, quietWake: Boolean, reason: String) {
         Log.e(TAG, "Alarm ${model.id} is ringing silently: $reason")
-        updateNotification(model, isAlarmStreamMuted(), startFull, soundFailed = true)
+        updateNotification(
+            model,
+            isAlarmStreamMuted(),
+            fullScreen = fullScreen,
+            quietWake = quietWake,
+            soundFailed = true,
+        )
     }
 
     // ------------------------------------------------------------------
     // Wake locks, audio focus and playback
     // ------------------------------------------------------------------
 
-    private fun releaseSession() {
+    /**
+     * Releases playback, focus and wake locks. On a direct preemption the
+     * caller keeps the published session until the replacement is ready, so
+     * observers never see a transient "no alarm" while the screen is switching.
+     */
+    private fun releaseSession(clearActiveAlarm: Boolean = true) {
         handler.removeCallbacks(ramp)
         handler.removeCallbacks(autoStop)
         handler.removeCallbacks(testAutoStop)
@@ -812,6 +904,7 @@ class AlarmService : Service() {
         releaseScreenWakeLock()
         sessionOwner = AlarmSessionOwner.NONE
         currentAlarmId = -1L
+        if (clearActiveAlarm) _activeAlarm.value = null
     }
 
     private fun acquireWakeLock() {
@@ -827,13 +920,14 @@ class AlarmService : Service() {
     }
 
     /**
-     * Turns the screen on for the main alarm and keeps it on until the session
-     * ends, matching the system clock. The full-screen intent is still the
-     * primary path; this wake lock covers devices that open the notification
-     * without waking the display.
+     * Turns the screen on at the start of the main alarm or the Smart Wake
+     * phase and keeps it on until the session ends, matching the system clock.
+     * The full-screen intent is still the primary path; this wake lock covers
+     * devices that open the notification without waking the display.
      */
     @Suppress("DEPRECATION")
-    private fun acquireScreenWakeLock() {
+    private fun acquireScreenWakeLock(timeoutMs: Long) {
+        lastScreenWakeAcquired = false
         val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return
         val lock = pm.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
@@ -843,8 +937,12 @@ class AlarmService : Service() {
         ).apply { setReferenceCounted(false) }
         screenWakeLock?.let { old -> runCatching { if (old.isHeld) old.release() } }
         screenWakeLock = lock
-        runCatching { lock.acquire(MAX_RING_MS + 60_000L) }
-            .onFailure { Log.e(TAG, "Screen wake lock acquire failed", it) }
+        runCatching { lock.acquire(timeoutMs + 60_000L) }
+            .onSuccess { lastScreenWakeAcquired = true }
+            .onFailure {
+                lastScreenWakeAcquired = false
+                Log.e(TAG, "Screen wake lock acquire failed", it)
+            }
     }
 
     private fun releaseScreenWakeLock() {
@@ -853,6 +951,7 @@ class AlarmService : Service() {
                 .onFailure { Log.w(TAG, "Screen wake lock release failed", it) }
         }
         screenWakeLock = null
+        lastScreenWakeAcquired = false
     }
 
     private fun requestAudioFocus(): Boolean {

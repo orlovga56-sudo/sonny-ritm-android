@@ -110,6 +110,27 @@ class AlarmServiceTest {
         )
     }
 
+    private fun startWakePhaseAlarm(id: Long, rampMs: Long = 60_000L) {
+        val intent = Intent(context, AlarmService::class.java).apply {
+            action = AlarmService.ACTION_START
+            putExtra("alarmId", id)
+            putExtra("label", "Тихое пробуждение")
+            putExtra("soundKey", "dawn_light")
+            putExtra("volume", 0.5f)
+            putExtra("louder", false)
+            putExtra("gradual", true)
+            putExtra("hour", 7)
+            putExtra("minute", 0)
+            putExtra("wakeMinutes", 10)
+            putExtra("snoozeMinutes", 10)
+            putExtra("scheduleRevision", 1L)
+            putExtra("startFull", false)
+            putExtra("rampMs", rampMs)
+            putExtra("fallbackSoundKey", "dawn_light")
+        }
+        ContextCompat.startForegroundService(context, intent)
+    }
+
     private fun launchAlarmScreen(alarmId: Long): Instrumentation.ActivityMonitor {
         val monitor = instrumentation.addMonitor(AlarmActiveActivity::class.java.name, null, false)
         context.startActivity(
@@ -289,6 +310,80 @@ class AlarmServiceTest {
             mainMonitor.lastActivity?.let { activity -> instrumentation.runOnMainSync { activity.finish() } }
             instrumentation.removeMonitor(screenMonitor)
             instrumentation.removeMonitor(mainMonitor)
+        }
+    }
+
+    @Test
+    fun quietWakePhaseTurnsTheScreenOnAndReleasesItOnStop() {
+        startWakePhaseAlarm(id = 781L)
+
+        waitFor("wake phase screen on") {
+            AlarmService.currentAlarmId == 781L && AlarmService.lastScreenWakeAcquired
+        }
+        assertTrue(AlarmService.isRunning)
+        assertTrue(AlarmService.lastPlaybackStarted)
+
+        // A stale notification for another alarm must not stop the wake ramp.
+        sendStopAction(alarmId = 555L)
+        SystemClock.sleep(500L)
+        assertEquals(781L, AlarmService.currentAlarmId)
+        assertTrue("Smart Wake must keep the screen on after a foreign stop", AlarmService.lastScreenWakeAcquired)
+
+        // The alarm screen sends ACTION_STOP with its own alarm id.
+        context.startService(
+            Intent(context, AlarmService::class.java)
+                .setAction(AlarmService.ACTION_STOP)
+                .putExtra("alarmId", 781L),
+        )
+        waitFor("wake stopped") { !AlarmService.isRunning }
+        assertFalse("Screen wake lock must be released on stop", AlarmService.lastScreenWakeAcquired)
+    }
+
+    @Test
+    fun selfCheckNeverTurnsTheScreenOn() {
+        startTest(countdownMs = 1_000L, playbackMs = 2_000L)
+        waitFor("playing phase") { AlarmService.testState.value.phase == AlarmTestPhase.PLAYING }
+        assertFalse("Self-check must stay in the background", AlarmService.lastScreenWakeAcquired)
+        // The notification built for the self-check is asserted not to be
+        // full-screen in NotificationHelperTest.
+        cancelTest()
+        waitFor("idle phase") { AlarmService.testState.value.phase == AlarmTestPhase.IDLE }
+        waitFor("service stopped after cancel") { !AlarmService.isRunning }
+        assertFalse("Self-check must never leave the screen wake lock", AlarmService.lastScreenWakeAcquired)
+    }
+
+    @Test
+    fun quietWakeAlarmScreenStaysOverTheKeyguard() {
+        startWakePhaseAlarm(id = 782L)
+        waitFor("wake ringing") {
+            AlarmService.currentAlarmId == 782L && AlarmService.lastScreenWakeAcquired
+        }
+
+        val monitor = instrumentation.addMonitor(AlarmActiveActivity::class.java.name, null, false)
+        try {
+            context.startActivity(
+                Intent(context, AlarmActiveActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra("alarmId", 782L)
+                    .putExtra("label", "Тихое пробуждение")
+                    .putExtra("hour", 7)
+                    .putExtra("minute", 0)
+                    .putExtra("snoozeMinutes", 10)
+                    .putExtra("scheduleRevision", 1L)
+                    .putExtra("startFull", false)
+                    .putExtra("quietWake", true),
+            )
+            val screen: Activity? = monitor.waitForActivityWithTimeout(5_000L)
+            assertNotNull(screen)
+            val flags = screen!!.window.attributes.flags
+            assertTrue(flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
+            assertTrue(flags and WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON != 0)
+            assertTrue(flags and WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED != 0)
+            instrumentation.runOnMainSync { screen.finish() }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            context.startService(Intent(context, AlarmService::class.java).setAction(AlarmService.ACTION_STOP))
+            waitFor("wake stopped") { !AlarmService.isRunning }
         }
     }
 
