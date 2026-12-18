@@ -49,17 +49,21 @@ app/src/main/java/ru/sonnyritm/app
 
 - Точное время: `AlarmManager.setAlarmClock()` с `AlarmClockInfo` и PendingIntent.
   Без разрешения — `setAndAllowWhileIdle()` с предупреждением в интерфейсе.
-- Smart Wake: отдельный broadcast за окно до основного времени. Он не содержит
-  show-intent и не включает экран; при наличии разрешения планируется
+- Smart Wake: отдельный broadcast за окно до основного времени. Он по-прежнему
+  не содержит show-intent `setAlarmClock`; при наличии разрешения планируется
   `setExactAndAllowWhileIdle()`, иначе — `setAndAllowWhileIdle()`.
 - Ресет: после срабатывания (повтор) или выключения.
 - Рассвет: постепенная громкость через Handler; сигнал автоматически
   останавливается через 15 минут.
-- Экран: основной будильник берёт `SCREEN_BRIGHT_WAKE_LOCK` с
-  `ACQUIRE_CAUSES_WAKEUP` и показывает `AlarmActiveActivity` через
-  full-screen intent поверх блокировки; активность дополнительно включает
+- Экран: основной будильник и Smart Wake берут `SCREEN_BRIGHT_WAKE_LOCK` с
+  `ACQUIRE_CAUSES_WAKEUP` и показывают `AlarmActiveActivity` через full-screen
+  intent поверх блокировки; активность дополнительно включает
   `FLAG_KEEP_SCREEN_ON`, поэтому экран загорается сам и не гаснет до Stop.
-  Smart Wake экран не включает. На Android 14+ доступ
+  В фазе Smart Wake на экране только текст тихого пробуждения и кнопка
+  «Остановить звук» (без «Отложить»), а звук продолжает плавно нарастать
+  (`startFull = false`). Когда приходит основной сигнал, та же `singleTop`
+  активность переключается на основной экран с «Отложить» и «Выключить».
+  Самопроверка экран не включает. На Android 14+ доступ
   `USE_FULL_SCREEN_INTENT` проверяется на экране разрешений.
 - Звук: `USAGE_ALARM`, `AudioFocusRequest`, пауза/возобновление при временной
   потере фокуса, остановка при постоянной. Ресурсы `MediaPlayer` освобождаются.
