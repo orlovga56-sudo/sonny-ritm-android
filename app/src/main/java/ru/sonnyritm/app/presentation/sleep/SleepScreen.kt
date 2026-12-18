@@ -214,14 +214,14 @@ private fun WeeklyPlanSection(
 ) {
     var expandedDay by remember { mutableStateOf<Int?>(null) }
     Spacer(Modifier.height(16.dp))
-    Text("По дням недели", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+    Text("По дням недели", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
     Spacer(Modifier.height(4.dp))
     Text(
         "Общий план действует для каждого вечера. При необходимости задайте отдельный план для конкретного дня — например, более поздний отбой в пятницу.",
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodyMedium,
         color = TextSecondary,
     )
-    Spacer(Modifier.height(4.dp))
+    Spacer(Modifier.height(8.dp))
     (1..7).forEach { day ->
         val override = settings.weeklySleepPlan.forDay(day)
         val effective = override.resolve(settings.sharedSleepPlan)

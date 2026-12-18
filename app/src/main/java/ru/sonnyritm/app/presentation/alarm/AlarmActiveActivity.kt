@@ -268,7 +268,7 @@ internal fun AlarmActiveScreen(
                 Spacer(Modifier.height(16.dp))
                 Text(
                     if (canSnooze) "Пора вставать."
-                    else "Звук играет тихо. Основной будильник сработает в своё время.",
+                    else "Тихое пробуждение уже идёт · основной будильник прозвенит в своё время",
                     style = MaterialTheme.typography.bodyLarge,
                     color = TextSecondary,
                     textAlign = TextAlign.Center,
