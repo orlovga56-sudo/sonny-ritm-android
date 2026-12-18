@@ -60,9 +60,11 @@ object NotificationHelper {
         alarm: Alarm,
         alarmVolumeMuted: Boolean = false,
         fullScreen: Boolean = true,
-        soundFallback: Boolean = false,
+        /** True for the quiet Smart Wake ramp: full-screen UI, but stop-only. */
+        quietWake: Boolean = false,
         /** True for the user-initiated «Проверить будильник» check (id -1). */
         selfCheck: Boolean = false,
+        soundFallback: Boolean = false,
         /** True when the service is foreground but no melody could be played. */
         soundFailed: Boolean = false,
     ): android.app.Notification {
@@ -78,7 +80,8 @@ object NotificationHelper {
             putExtra("hour", alarm.hour)
             putExtra("minute", alarm.minute)
             putExtra("wakeMinutes", alarm.windowMinutes)
-            putExtra("startFull", fullScreen)
+            putExtra("quietWake", quietWake)
+            putExtra("startFull", fullScreen && !quietWake)
             putExtra("snoozeMinutes", alarm.snoozeMinutes)
             putExtra("scheduleRevision", alarm.scheduleRevision)
             putExtra("fullScreen", fullScreen)
@@ -128,6 +131,7 @@ object NotificationHelper {
                     alarmVolumeMuted -> "Звук выключен в системе · включите громкость будильника"
                     soundFailed -> "Будильник сработал, но звук запустить не удалось · откройте приложение"
                     soundFallback -> "Мелодия недоступна · играет встроенный «Рассвет»"
+                    quietWake -> "Тихое пробуждение уже началось · основной будильник в ${alarm.timeText}"
                     fullScreen -> "Пора просыпаться · ${alarm.timeText}"
                     else -> "Тихое пробуждение уже началось · основной будильник в ${alarm.timeText}"
                 }
@@ -139,16 +143,21 @@ object NotificationHelper {
             .setAutoCancel(false)
             .setContentIntent(fullScreenPi)
         // Snoozing the soft ramp would leave the main alarm scheduled as well
-        // and could ring twice. During Smart Wake only the sound can be
-        // stopped; the main alarm still fires at its own time.
+        // and could ring twice. During Smart Wake the screen opens over the
+        // keyguard, but only the sound can be stopped; the main alarm still
+        // fires at its own time.
         if (selfCheck) {
             builder.addAction(0, "Остановить проверку", cancelCheckPi)
-        } else if (fullScreen) {
-            builder.addAction(0, "Отложить", snoozePi)
-            builder.addAction(0, "Выключить", stopPi)
-            builder.setFullScreenIntent(fullScreenPi, true)
         } else {
-            builder.addAction(0, "Остановить звук", stopPi)
+            if (fullScreen) {
+                builder.setFullScreenIntent(fullScreenPi, true)
+            }
+            if (fullScreen && !quietWake) {
+                builder.addAction(0, "Отложить", snoozePi)
+                builder.addAction(0, "Выключить", stopPi)
+            } else {
+                builder.addAction(0, "Остановить звук", stopPi)
+            }
         }
         return builder.build()
     }
