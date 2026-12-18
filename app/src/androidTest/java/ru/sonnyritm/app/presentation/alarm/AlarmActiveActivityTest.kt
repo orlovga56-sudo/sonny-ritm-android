@@ -252,6 +252,58 @@ class AlarmActiveActivityTest {
     }
 
     @Test
+    fun queuedMainAlarmTakesOverSameScreenAfterFirstIsStopped() {
+        startMainAlarm(id = 787L, label = "Первый будильник", hour = 7, minute = 0)
+        waitFor("first main alarm ringing") {
+            AlarmService.currentAlarmId == 787L && AlarmService.activeAlarm.value?.alarmId == 787L
+        }
+        val monitor = instrumentation.addMonitor(AlarmActiveActivity::class.java.name, null, false)
+        var screen: Activity? = null
+        try {
+            context.startActivity(
+                alarmIntent(
+                    alarmId = 787L,
+                    quietWake = false,
+                    label = "Первый будильник",
+                    hour = 7,
+                    minute = 0,
+                ),
+            )
+            screen = monitor.waitForActivityWithTimeout(5_000L)
+            assertNotNull("The main alarm screen must open", screen)
+            waitForText("Первый будильник")
+
+            startMainAlarm(id = 788L, label = "Второй будильник", hour = 8, minute = 15)
+            waitFor("second main alarm queued") { 788L in AlarmService.queuedAlarmIds }
+
+            // Stopping the ringing alarm from its notification advances to the
+            // queued one; the same resumed screen must follow the handoff
+            // without closing in between.
+            context.sendBroadcast(
+                Intent(context, AlarmActionReceiver::class.java)
+                    .setAction(AlarmActionReceiver.ACTION_STOP)
+                    .putExtra("alarmId", 787L),
+            )
+            waitFor("queued alarm took over") {
+                AlarmService.currentAlarmId == 788L && AlarmService.activeAlarm.value?.alarmId == 788L
+            }
+            waitForText("Второй будильник")
+            compose.waitForIdle()
+            assertSameScreenStaysResumed(screen, "Queued alarm handoff")
+            assertTrue(AlarmService.isRunning)
+            compose.onNodeWithText("Второй будильник").assertIsDisplayed()
+            compose.onNodeWithText("08:15").assertIsDisplayed()
+            compose.onNodeWithText("Выключить").assertIsDisplayed()
+            compose.onNodeWithText("Отложить на 10 мин").assertIsDisplayed()
+        } finally {
+            instrumentation.runOnMainSync {
+                if (screen != null && !screen!!.isFinishing) screen!!.finish()
+            }
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test
     fun externalStopFinishesOpenAlarmScreen() {
         val (monitor, screen) = openQuietWakeScreen(alarmId = 786L)
         try {

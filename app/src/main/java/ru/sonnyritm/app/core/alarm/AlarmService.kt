@@ -181,7 +181,7 @@ class AlarmService : Service() {
     /** Hard limit for a real alarm session. */
     private val autoStop = Runnable {
         Log.w(TAG, "Alarm reached the ${MAX_RING_MS / 60_000} min limit and was stopped")
-        stopRealSession()
+        stopRealSession(clearActiveAlarm = queuedSessions.isEmpty())
         stopSelfWhenIdle()
     }
 
@@ -517,7 +517,9 @@ class AlarmService : Service() {
     private fun stopAlarmFor(id: Long) {
         val isCurrent = currentEventKey != null && alarm?.id == id
         if (isCurrent) {
-            stopRealSession()
+            // A queued alarm takes over immediately: keep the published session
+            // until the replacement is ready so the open alarm screen follows it.
+            stopRealSession(clearActiveAlarm = queuedSessions.isEmpty())
             stopSelfWhenIdle()
             return
         }
