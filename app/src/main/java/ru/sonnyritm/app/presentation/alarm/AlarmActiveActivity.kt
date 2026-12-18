@@ -40,6 +40,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -68,6 +70,8 @@ import ru.sonnyritm.app.core.design.Violet
  */
 class AlarmActiveActivity : ComponentActivity() {
     private var screenWakeLock: PowerManager.WakeLock? = null
+    /** True while the screen is showing the stop-only Smart Wake phase. */
+    private var quietWake by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,8 +87,9 @@ class AlarmActiveActivity : ComponentActivity() {
         val snoozeMinutes = intent.getIntExtra("snoozeMinutes", 10)
         val scheduleRevision = intent.getLongExtra("scheduleRevision", -1L)
         // Only the main alarm may be snoozed from here; snoozing a Smart Wake
-        // ramp would leave the main alarm scheduled and ring twice.
-        val mainAlarm = intent.getBooleanExtra("startFull", true)
+        // ramp would leave the main alarm scheduled and ring twice. Smart Wake
+        // still opens this screen over the keyguard, but with Stop only.
+        quietWake = intent.getBooleanExtra("quietWake", false)
 
         if (!isRingingSession(alarmId)) {
             // Not a fire: open the app instead of starting the alarm.
@@ -105,7 +110,7 @@ class AlarmActiveActivity : ComponentActivity() {
                     hour = hour,
                     minute = minute,
                     snoozeMinutes = snoozeMinutes,
-                    canSnooze = mainAlarm,
+                    canSnooze = !quietWake,
                     onStop = {
                         // The service owns the stop decision (it knows whether
                         // this alarm is the ringing one or a queued one), so the
@@ -144,6 +149,9 @@ class AlarmActiveActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (isRingingSession(intent.getLongExtra("alarmId", -1L))) {
+            // The main alarm may arrive while the quiet Smart Wake screen is
+            // already open: switch it to the full alarm UI (Snooze + Stop).
+            quietWake = intent.getBooleanExtra("quietWake", false)
             turnScreenOnAndKeepItOn()
         }
     }
@@ -204,7 +212,7 @@ class AlarmActiveActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AlarmActiveScreen(
+internal fun AlarmActiveScreen(
     label: String,
     hour: Int,
     minute: Int,
