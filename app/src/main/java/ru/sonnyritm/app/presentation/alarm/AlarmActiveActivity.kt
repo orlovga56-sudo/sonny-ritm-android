@@ -39,6 +39,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.sonnyritm.app.MainActivity
+import ru.sonnyritm.app.core.alarm.ActiveAlarmSession
 import ru.sonnyritm.app.core.alarm.AlarmActionReceiver
 import ru.sonnyritm.app.core.alarm.AlarmService
 import ru.sonnyritm.app.core.design.DeepNavy
@@ -70,8 +73,8 @@ import ru.sonnyritm.app.core.design.Violet
  */
 class AlarmActiveActivity : ComponentActivity() {
     private var screenWakeLock: PowerManager.WakeLock? = null
-    /** True while the screen is showing the stop-only Smart Wake phase. */
-    private var quietWake by mutableStateOf(false)
+    /** Everything currently shown and targeted by Stop/Snooze. */
+    private var screenState by mutableStateOf<ActiveAlarmSession?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,20 +83,14 @@ class AlarmActiveActivity : ComponentActivity() {
         // visible and tappable), but the device must stay locked. Dismissing
         // the keyguard automatically would silently unlock the phone.
 
-        val alarmId = intent.getLongExtra("alarmId", -1L)
-        val label = intent.getStringExtra("label") ?: "Подъём"
-        val hour = intent.getIntExtra("hour", 0)
-        val minute = intent.getIntExtra("minute", 0)
-        val snoozeMinutes = intent.getIntExtra("snoozeMinutes", 10)
-        val scheduleRevision = intent.getLongExtra("scheduleRevision", -1L)
         // Only the main alarm may be snoozed from here; snoozing a Smart Wake
         // ramp would leave the main alarm scheduled and ring twice. Smart Wake
         // still opens this screen over the keyguard, but with Stop only.
-        quietWake = intent.getBooleanExtra("quietWake", false)
+        val initial = activeSessionFromIntent(intent)
 
-        if (!isRingingSession(alarmId)) {
+        if (!isRingingSession(initial.alarmId)) {
             // Not a fire: open the app instead of starting the alarm.
-            Log.w(TAG, "Opened without a ringing session for alarm $alarmId; opening the app instead")
+            Log.w(TAG, "Opened without a ringing session for alarm ${initial.alarmId}; opening the app instead")
             startActivity(
                 Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             )
@@ -101,57 +98,79 @@ class AlarmActiveActivity : ComponentActivity() {
             return
         }
 
+        screenState = initial
         turnScreenOnAndKeepItOn()
 
         setContent {
-            SleepRhythmTheme {
-                AlarmActiveScreen(
-                    label = label,
-                    hour = hour,
-                    minute = minute,
-                    snoozeMinutes = snoozeMinutes,
-                    canSnooze = !quietWake,
-                    onStop = {
-                        // The service owns the stop decision (it knows whether
-                        // this alarm is the ringing one or a queued one), so the
-                        // command goes straight to the service.
-                        startService(
-                            Intent(this, AlarmService::class.java)
-                                .setAction(AlarmService.ACTION_STOP)
-                                .putExtra("alarmId", alarmId),
-                        )
-                        // finish(), not finishAndRemoveTask(): the alarm screen
-                        // usually joins the existing application task (same
-                        // affinity), so removing the task would also close the
-                        // main screen. A plain finish returns to the app, and
-                        // still removes the task when this activity is its root.
-                        finish()
-                    },
-                    onSnooze = {
-                        // The receiver re-reads the alarm from Room and checks
-                        // the revision, so a stale screen can never snooze an
-                        // edited or deleted alarm.
-                        sendBroadcast(
-                            Intent(this, AlarmActionReceiver::class.java)
-                                .setAction(AlarmActionReceiver.ACTION_SNOOZE)
-                                .putExtra("alarmId", alarmId)
-                                .putExtra("snoozeMinutes", snoozeMinutes)
-                                .putExtra("scheduleRevision", scheduleRevision),
-                        )
-                        finish()
-                    },
-                )
+            // Follow the ringing service session so a main alarm preempting
+            // the quiet Smart Wake ramp updates this same screen even if no
+            // second full-screen intent is delivered.
+            val live by AlarmService.activeAlarm.collectAsState()
+            LaunchedEffect(live) {
+                if (live != null) screenState = live
+            }
+            val state = screenState
+            if (state != null) {
+                SleepRhythmTheme {
+                    AlarmActiveScreen(
+                        label = state.label,
+                        hour = state.hour,
+                        minute = state.minute,
+                        snoozeMinutes = state.snoozeMinutes,
+                        canSnooze = !state.quietWake,
+                        onStop = {
+                            // The service owns the stop decision (it knows whether
+                            // this alarm is the ringing one or a queued one), so the
+                            // command goes straight to the service.
+                            startService(
+                                Intent(this, AlarmService::class.java)
+                                    .setAction(AlarmService.ACTION_STOP)
+                                    .putExtra("alarmId", state.alarmId),
+                            )
+                            // finish(), not finishAndRemoveTask(): the alarm screen
+                            // usually joins the existing application task (same
+                            // affinity), so removing the task would also close the
+                            // main screen. A plain finish returns to the app, and
+                            // still removes the task when this activity is its root.
+                            finish()
+                        },
+                        onSnooze = {
+                            // The receiver re-reads the alarm from Room and checks
+                            // the revision, so a stale screen can never snooze an
+                            // edited or deleted alarm.
+                            sendBroadcast(
+                                Intent(this, AlarmActionReceiver::class.java)
+                                    .setAction(AlarmActionReceiver.ACTION_SNOOZE)
+                                    .putExtra("alarmId", state.alarmId)
+                                    .putExtra("snoozeMinutes", state.snoozeMinutes)
+                                    .putExtra("scheduleRevision", state.scheduleRevision),
+                            )
+                            finish()
+                        },
+                    )
+                }
             }
         }
     }
 
+    private fun activeSessionFromIntent(intent: Intent): ActiveAlarmSession = ActiveAlarmSession(
+        alarmId = intent.getLongExtra("alarmId", -1L),
+        label = intent.getStringExtra("label") ?: "Подъём",
+        hour = intent.getIntExtra("hour", 0),
+        minute = intent.getIntExtra("minute", 0),
+        snoozeMinutes = intent.getIntExtra("snoozeMinutes", 10),
+        scheduleRevision = intent.getLongExtra("scheduleRevision", -1L),
+        quietWake = intent.getBooleanExtra("quietWake", false),
+    )
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (isRingingSession(intent.getLongExtra("alarmId", -1L))) {
-            // The main alarm may arrive while the quiet Smart Wake screen is
-            // already open: switch it to the full alarm UI (Snooze + Stop).
-            quietWake = intent.getBooleanExtra("quietWake", false)
+        val incoming = activeSessionFromIntent(intent)
+        if (isRingingSession(incoming.alarmId)) {
+            // Refresh every field, not only the quiet-wake flag, so Stop and
+            // Snooze always target the alarm currently on screen.
+            screenState = incoming
             turnScreenOnAndKeepItOn()
         }
     }

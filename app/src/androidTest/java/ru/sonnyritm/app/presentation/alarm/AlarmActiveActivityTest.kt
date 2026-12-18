@@ -7,7 +7,9 @@ import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -61,6 +63,14 @@ class AlarmActiveActivityTest {
         }
     }
 
+    private fun waitForText(text: String) {
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun wakeTriggerAt(id: Long): Long = 1_800_000_000_000L + id * 120_000L
+
     private fun startWakePhaseAlarm(id: Long) {
         val intent = Intent(context, AlarmService::class.java).apply {
             action = AlarmService.ACTION_START
@@ -77,62 +87,133 @@ class AlarmActiveActivityTest {
             putExtra("scheduleRevision", 1L)
             putExtra("startFull", false)
             putExtra("rampMs", 60_000L)
+            putExtra("triggerAt", wakeTriggerAt(id))
             putExtra("fallbackSoundKey", "dawn_light")
         }
         ContextCompat.startForegroundService(context, intent)
     }
 
-    private fun alarmIntent(alarmId: Long, quietWake: Boolean): Intent =
+    private fun startMainAlarm(id: Long, label: String, hour: Int, minute: Int) {
+        val intent = Intent(context, AlarmService::class.java).apply {
+            action = AlarmService.ACTION_START
+            putExtra("alarmId", id)
+            putExtra("label", label)
+            putExtra("soundKey", "dawn_light")
+            putExtra("volume", 0.9f)
+            putExtra("louder", false)
+            putExtra("gradual", true)
+            putExtra("hour", hour)
+            putExtra("minute", minute)
+            putExtra("wakeMinutes", 0)
+            putExtra("snoozeMinutes", 10)
+            putExtra("scheduleRevision", 1L)
+            putExtra("startFull", true)
+            putExtra("triggerAt", wakeTriggerAt(id) + 30_000L)
+            putExtra("fallbackSoundKey", "dawn_light")
+        }
+        ContextCompat.startForegroundService(context, intent)
+    }
+
+    private fun alarmIntent(
+        alarmId: Long,
+        quietWake: Boolean,
+        label: String = "Тихое пробуждение",
+        hour: Int = 7,
+        minute: Int = 0,
+    ): Intent =
         Intent(context, AlarmActiveActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra("alarmId", alarmId)
-            .putExtra("label", "Тихое пробуждение")
-            .putExtra("hour", 7)
-            .putExtra("minute", 0)
+            .putExtra("label", label)
+            .putExtra("hour", hour)
+            .putExtra("minute", minute)
             .putExtra("snoozeMinutes", 10)
             .putExtra("scheduleRevision", 1L)
             .putExtra("startFull", !quietWake)
             .putExtra("quietWake", quietWake)
 
-    @Test
-    fun quietWakeScreenSwitchesToMainUiOnNewIntent() {
-        startWakePhaseAlarm(id = 783L)
+    private fun openQuietWakeScreen(alarmId: Long): Pair<Instrumentation.ActivityMonitor, Activity> {
+        startWakePhaseAlarm(id = alarmId)
         waitFor("wake ringing") {
-            AlarmService.currentAlarmId == 783L && AlarmService.lastScreenWakeAcquired
+            AlarmService.currentAlarmId == alarmId && AlarmService.lastScreenWakeAcquired
         }
 
         val monitor = instrumentation.addMonitor(AlarmActiveActivity::class.java.name, null, false)
-        var screen: Activity? = null
+        context.startActivity(alarmIntent(alarmId = alarmId, quietWake = true))
+        val screen = monitor.waitForActivityWithTimeout(5_000L)
+        assertNotNull("The quiet wake screen must open over the keyguard", screen)
+        compose.waitForIdle()
+        compose.onNodeWithText("Остановить звук").assertIsDisplayed()
+        compose.onNodeWithText("Отложить на 10 мин").assertDoesNotExist()
+        return monitor to screen!!
+    }
+
+    @Test
+    fun quietWakeScreenSwitchesToMainUiWithoutNewActivity() {
+        val (monitor, screen) = openQuietWakeScreen(alarmId = 783L)
         try {
-            context.startActivity(alarmIntent(alarmId = 783L, quietWake = true))
-            screen = monitor.waitForActivityWithTimeout(5_000L)
-            assertNotNull("The quiet wake screen must open over the keyguard", screen)
+            startMainAlarm(id = 783L, label = "Подъём", hour = 7, minute = 0)
 
-            compose.waitForIdle()
-            compose.onNodeWithText("Остановить звук").assertIsDisplayed()
-            compose.onNodeWithText("Отложить на 10 мин").assertDoesNotExist()
-
-            // The main alarm for the same occurrence arrives while the quiet
-            // screen is still on top, so the activity gets a new intent.
-            instrumentation.runOnMainSync {
-                instrumentation.callActivityOnNewIntent(
-                    screen!!,
-                    alarmIntent(alarmId = 783L, quietWake = false),
-                )
-            }
-
+            // The main alarm preempts the quiet ramp; the already-open screen
+            // must follow the service session without waiting for another
+            // full-screen intent delivery.
+            waitForText("Выключить")
             compose.waitForIdle()
             assertSame("The same alarm screen must stay in place", screen, monitor.lastActivity)
-            assertFalse("Switching to the main UI must not close the screen", screen!!.isFinishing)
+            assertFalse("Switching to the main UI must not close the screen", screen.isFinishing)
             assertTrue(AlarmService.isRunning)
             assertEquals(783L, AlarmService.currentAlarmId)
-            assertEquals("Тихое пробуждение", screen.intent.getStringExtra("label"))
-
             compose.onNodeWithText("Выключить").assertIsDisplayed()
             compose.onNodeWithText("Отложить на 10 мин").assertIsDisplayed()
             compose.onNodeWithText("Остановить звук").assertDoesNotExist()
         } finally {
-            instrumentation.runOnMainSync { screen?.finish() }
+            instrumentation.runOnMainSync { screen.finish() }
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test
+    fun secondAlarmPreemptingQuietWakeUpdatesWholeScreenAndStopTargetsNewAlarm() {
+        val (monitor, screen) = openQuietWakeScreen(alarmId = 784L)
+        try {
+            startMainAlarm(id = 785L, label = "Поздний будильник", hour = 8, minute = 30)
+            waitFor("second alarm ringing") { AlarmService.currentAlarmId == 785L }
+
+            // Even if the full-screen intent is delivered to the existing
+            // singleTop activity, every displayed field and every action must
+            // switch to the new ringing alarm.
+            instrumentation.runOnMainSync {
+                instrumentation.callActivityOnNewIntent(
+                    screen,
+                    alarmIntent(
+                        alarmId = 785L,
+                        quietWake = false,
+                        label = "Поздний будильник",
+                        hour = 8,
+                        minute = 30,
+                    ),
+                )
+            }
+
+            waitForText("Поздний будильник")
+            compose.waitForIdle()
+            assertSame("The same alarm screen must stay in place", screen, monitor.lastActivity)
+            assertFalse("Switching alarms must not close the screen", screen.isFinishing)
+            compose.onNodeWithText("Поздний будильник").assertIsDisplayed()
+            compose.onNodeWithText("08:30").assertIsDisplayed()
+            compose.onNodeWithText("Выключить").assertIsDisplayed()
+            compose.onNodeWithText("Отложить на 10 мин").assertIsDisplayed()
+            compose.onNodeWithText("Остановить звук").assertDoesNotExist()
+
+            // Stop must target alarm 785, not the old quiet-wake alarm 784.
+            compose.onNodeWithText("Выключить").performClick()
+            waitFor("second alarm stopped by its own screen") { !AlarmService.isRunning }
+            assertEquals(-1L, AlarmService.currentAlarmId)
+            assertFalse("Screen wake lock must be released on stop", AlarmService.lastScreenWakeAcquired)
+        } finally {
+            instrumentation.runOnMainSync {
+                if (!screen.isFinishing) screen.finish()
+            }
             instrumentation.removeMonitor(monitor)
         }
     }

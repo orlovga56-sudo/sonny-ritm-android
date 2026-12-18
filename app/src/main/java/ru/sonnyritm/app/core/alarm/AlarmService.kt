@@ -17,6 +17,9 @@ import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import ru.sonnyritm.app.SleepRhythmApp
 import ru.sonnyritm.app.core.notifications.NotificationHelper
@@ -24,6 +27,17 @@ import ru.sonnyritm.app.domain.model.Alarm
 import ru.sonnyritm.app.domain.model.AlarmSoundRef
 import ru.sonnyritm.app.domain.model.BuiltInAlarmSounds
 import ru.sonnyritm.app.domain.repository.AlarmFireJournalRepository
+
+/** The real alarm session that currently owns the alarm screen. */
+data class ActiveAlarmSession(
+    val alarmId: Long,
+    val label: String,
+    val hour: Int,
+    val minute: Int,
+    val snoozeMinutes: Int,
+    val scheduleRevision: Long,
+    val quietWake: Boolean,
+)
 
 class AlarmService : Service() {
     companion object {
@@ -68,6 +82,15 @@ class AlarmService : Service() {
          */
         val testState: kotlinx.coroutines.flow.StateFlow<AlarmTestState>
             get() = AlarmTestStateHolder.state
+
+        private val _activeAlarm = MutableStateFlow<ActiveAlarmSession?>(null)
+
+        /**
+         * The ringing real session, so an already-open alarm screen can follow
+         * a quiet-wake → main-alarm transition without relying on a new
+         * full-screen intent being delivered.
+         */
+        val activeAlarm: StateFlow<ActiveAlarmSession?> = _activeAlarm.asStateFlow()
 
         /** Alarm ids that are queued behind the alarm that is playing right now. */
         val queuedAlarmIds: MutableSet<Long> = mutableSetOf()
@@ -241,6 +264,7 @@ class AlarmService : Service() {
         super.onCreate()
         isRunning = true
         lastScreenWakeAcquired = false
+        _activeAlarm.value = null
         NotificationHelper.ensureChannels(this)
     }
 
@@ -731,6 +755,19 @@ class AlarmService : Service() {
         val alarmVolumeMuted = isAlarmStreamMuted()
         val isRealAlarm = owner == AlarmSessionOwner.REAL
         val quietWake = isRealAlarm && !startFull
+        if (isRealAlarm) {
+            // Publish before the notification: its full-screen intent may open
+            // the alarm screen immediately.
+            _activeAlarm.value = ActiveAlarmSession(
+                alarmId = model.id,
+                label = model.label,
+                hour = model.hour,
+                minute = model.minute,
+                snoozeMinutes = model.snoozeMinutes,
+                scheduleRevision = model.scheduleRevision,
+                quietWake = quietWake,
+            )
+        }
         try {
             startForeground(
                 NotificationHelper.ALARM_NOTIFICATION_ID,
@@ -839,6 +876,7 @@ class AlarmService : Service() {
         releaseScreenWakeLock()
         sessionOwner = AlarmSessionOwner.NONE
         currentAlarmId = -1L
+        _activeAlarm.value = null
     }
 
     private fun acquireWakeLock() {
