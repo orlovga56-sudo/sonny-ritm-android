@@ -14,11 +14,12 @@ import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -132,6 +133,21 @@ class AlarmActiveActivityTest {
             .putExtra("startFull", !quietWake)
             .putExtra("quietWake", quietWake)
 
+    private fun assertSameScreenStaysResumed(screen: Activity, what: String) {
+        assertFalse("$what: screen must not be finishing", screen.isFinishing)
+        assertFalse("$what: screen must not be destroyed", screen.isDestroyed)
+        var stage: Stage? = null
+        var resumedAlarmScreens = -1
+        instrumentation.runOnMainSync {
+            val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+            stage = monitor.getLifecycleStageOf(screen)
+            resumedAlarmScreens = monitor.getActivitiesInStage(Stage.RESUMED)
+                .count { it is AlarmActiveActivity }
+        }
+        assertEquals("$what: the original alarm screen must stay resumed", Stage.RESUMED, stage)
+        assertEquals("$what: no second alarm screen must be opened", 1, resumedAlarmScreens)
+    }
+
     private fun openQuietWakeScreen(alarmId: Long): Pair<Instrumentation.ActivityMonitor, Activity> {
         startWakePhaseAlarm(id = alarmId)
         waitFor("wake ringing") {
@@ -159,8 +175,7 @@ class AlarmActiveActivityTest {
             // full-screen intent delivery.
             waitForText("Выключить")
             compose.waitForIdle()
-            assertSame("The same alarm screen must stay in place", screen, monitor.lastActivity)
-            assertFalse("Switching to the main UI must not close the screen", screen.isFinishing)
+            assertSameScreenStaysResumed(screen, "Quiet wake to main transition")
             assertTrue(AlarmService.isRunning)
             assertEquals(783L, AlarmService.currentAlarmId)
             compose.onNodeWithText("Выключить").assertIsDisplayed()
@@ -197,8 +212,7 @@ class AlarmActiveActivityTest {
 
             waitForText("Поздний будильник")
             compose.waitForIdle()
-            assertSame("The same alarm screen must stay in place", screen, monitor.lastActivity)
-            assertFalse("Switching alarms must not close the screen", screen.isFinishing)
+            assertSameScreenStaysResumed(screen, "Second alarm preempting quiet wake")
             compose.onNodeWithText("Поздний будильник").assertIsDisplayed()
             compose.onNodeWithText("08:30").assertIsDisplayed()
             compose.onNodeWithText("Выключить").assertIsDisplayed()

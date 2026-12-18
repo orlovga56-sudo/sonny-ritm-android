@@ -344,6 +344,8 @@ class AlarmServiceTest {
         startTest(countdownMs = 1_000L, playbackMs = 2_000L)
         waitFor("playing phase") { AlarmService.testState.value.phase == AlarmTestPhase.PLAYING }
         assertFalse("Self-check must stay in the background", AlarmService.lastScreenWakeAcquired)
+        // The notification built for the self-check is asserted not to be
+        // full-screen in NotificationHelperTest.
         cancelTest()
         waitFor("idle phase") { AlarmService.testState.value.phase == AlarmTestPhase.IDLE }
         waitFor("service stopped after cancel") { !AlarmService.isRunning }

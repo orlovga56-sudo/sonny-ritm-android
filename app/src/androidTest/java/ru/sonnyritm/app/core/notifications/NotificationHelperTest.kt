@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,5 +61,20 @@ class NotificationHelperTest {
         assertEquals(listOf("Отложить", "Выключить"), n.actions.map { it.title.toString() })
         val text = n.extras.getString(Notification.EXTRA_TEXT).orEmpty()
         assertTrue("Unexpected main alarm text: $text", text.startsWith("Пора просыпаться"))
+    }
+
+    @Test
+    fun selfCheckNotificationIsNotFullScreenAndOffersOnlyStopCheck() {
+        val n = NotificationHelper.alarmNotification(
+            context = context,
+            alarm = alarm,
+            fullScreen = false,
+            selfCheck = true,
+        )
+
+        assertNull("Self-check must never be full-screen", n.fullScreenIntent)
+        assertEquals(listOf("Остановить проверку"), n.actions.map { it.title.toString() })
+        val text = n.extras.getString(Notification.EXTRA_TEXT).orEmpty()
+        assertTrue("Unexpected self-check text: $text", text.startsWith("Идёт проверка звука"))
     }
 }

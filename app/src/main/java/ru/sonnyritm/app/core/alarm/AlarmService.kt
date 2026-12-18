@@ -28,6 +28,19 @@ import ru.sonnyritm.app.domain.model.AlarmSoundRef
 import ru.sonnyritm.app.domain.model.BuiltInAlarmSounds
 import ru.sonnyritm.app.domain.repository.AlarmFireJournalRepository
 
+/** Whether a session shows the alarm screen and whether it is the quiet Smart Wake phase. */
+internal data class AlarmSessionPresentation(val fullScreen: Boolean, val quietWake: Boolean)
+
+/**
+ * Real sessions (including the Smart Wake ramp) wake the screen and post a
+ * full-screen alarm notification; only the quiet Smart Wake ramp asks for the
+ * stop-only UI. The self-check stays in the background.
+ */
+internal fun alarmSessionPresentation(owner: AlarmSessionOwner, startFull: Boolean): AlarmSessionPresentation {
+    val real = owner == AlarmSessionOwner.REAL
+    return AlarmSessionPresentation(fullScreen = real, quietWake = real && !startFull)
+}
+
 /** The real alarm session that currently owns the alarm screen. */
 data class ActiveAlarmSession(
     val alarmId: Long,
@@ -424,11 +437,12 @@ class AlarmService : Service() {
         // A new session (for example Smart Wake following a dismissed main
         // alarm) must never inherit the previous screen wake lock.
         releaseScreenWakeLock()
+        val ringLimitMs = MAX_RING_MS + if (request.startFull) 0L else request.rampMs
         val start = startAlarmSession(
             request.model,
             owner = AlarmSessionOwner.REAL,
             startFull = request.startFull,
-            ringLimitMs = MAX_RING_MS + if (request.startFull) 0L else request.rampMs,
+            ringLimitMs = ringLimitMs,
             event = request,
         )
         when (start) {
@@ -436,7 +450,9 @@ class AlarmService : Service() {
                 acquireWakeLock()
                 // Every real alarm session wakes the display, including the
                 // quiet Smart Wake ramp; only the self-check stays in the back.
-                acquireScreenWakeLock()
+                // The screen lock lives as long as the session itself, whose
+                // ramp can extend the auto-stop beyond the plain ring limit.
+                acquireScreenWakeLock(ringLimitMs)
                 alarmFireLaunch { transition(request.eventKey, AlarmFireState.PLAYBACK_STARTED, null) }
                 AlarmRetryScheduler(this).cancel(request.eventKey)
                 _dischargeOneShot(request)
@@ -462,10 +478,11 @@ class AlarmService : Service() {
                     startFull = request.startFull,
                     attempts = failedAttempt,
                 )
+                val failurePresentation = alarmSessionPresentation(AlarmSessionOwner.REAL, request.startFull)
                 showSoundFailure(
                     request.model,
-                    fullScreen = true,
-                    quietWake = !request.startFull,
+                    fullScreen = failurePresentation.fullScreen,
+                    quietWake = failurePresentation.quietWake,
                     reason = start.reason,
                 )
             }
@@ -753,8 +770,9 @@ class AlarmService : Service() {
             currentAlarmId = -1L
         }
         val alarmVolumeMuted = isAlarmStreamMuted()
-        val isRealAlarm = owner == AlarmSessionOwner.REAL
-        val quietWake = isRealAlarm && !startFull
+        val presentation = alarmSessionPresentation(owner, startFull)
+        val isRealAlarm = presentation.fullScreen
+        val quietWake = presentation.quietWake
         if (isRealAlarm) {
             // Publish before the notification: its full-screen intent may open
             // the alarm screen immediately.
@@ -898,7 +916,7 @@ class AlarmService : Service() {
      * devices that open the notification without waking the display.
      */
     @Suppress("DEPRECATION")
-    private fun acquireScreenWakeLock() {
+    private fun acquireScreenWakeLock(timeoutMs: Long) {
         lastScreenWakeAcquired = false
         val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return
         val lock = pm.newWakeLock(
@@ -909,7 +927,7 @@ class AlarmService : Service() {
         ).apply { setReferenceCounted(false) }
         screenWakeLock?.let { old -> runCatching { if (old.isHeld) old.release() } }
         screenWakeLock = lock
-        runCatching { lock.acquire(MAX_RING_MS + 60_000L) }
+        runCatching { lock.acquire(timeoutMs + 60_000L) }
             .onSuccess { lastScreenWakeAcquired = true }
             .onFailure {
                 lastScreenWakeAcquired = false
