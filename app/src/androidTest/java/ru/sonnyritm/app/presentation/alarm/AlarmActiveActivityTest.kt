@@ -26,6 +26,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import ru.sonnyritm.app.core.alarm.AlarmActionReceiver
 import ru.sonnyritm.app.core.alarm.AlarmService
 import ru.sonnyritm.app.core.alarm.AlarmTestStateHolder
 
@@ -133,6 +134,16 @@ class AlarmActiveActivityTest {
             .putExtra("startFull", !quietWake)
             .putExtra("quietWake", quietWake)
 
+    private fun resumedAlarmScreens(): List<AlarmActiveActivity> {
+        var resumed: List<AlarmActiveActivity> = emptyList()
+        instrumentation.runOnMainSync {
+            resumed = ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<AlarmActiveActivity>()
+        }
+        return resumed
+    }
+
     private fun assertSameScreenStaysResumed(screen: Activity, what: String) {
         assertFalse("$what: screen must not be finishing", screen.isFinishing)
         assertFalse("$what: screen must not be destroyed", screen.isDestroyed)
@@ -181,8 +192,84 @@ class AlarmActiveActivityTest {
             compose.onNodeWithText("Выключить").assertIsDisplayed()
             compose.onNodeWithText("Отложить на 10 мин").assertIsDisplayed()
             compose.onNodeWithText("Остановить звук").assertDoesNotExist()
+
+            // A stale quiet-wake intent for the same ringing alarm must not
+            // switch the screen back to the stop-only phase.
+            instrumentation.runOnMainSync {
+                instrumentation.callActivityOnNewIntent(
+                    screen,
+                    alarmIntent(alarmId = 783L, quietWake = true, label = "Тихое пробуждение", hour = 7, minute = 0),
+                )
+            }
+            instrumentation.waitForIdleSync()
+            compose.waitForIdle()
+            assertSameScreenStaysResumed(screen, "Stale quiet-wake intent")
+            compose.onNodeWithText("Выключить").assertIsDisplayed()
+            compose.onNodeWithText("Отложить на 10 мин").assertIsDisplayed()
+            compose.onNodeWithText("Остановить звук").assertDoesNotExist()
         } finally {
             instrumentation.runOnMainSync { screen.finish() }
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test
+    fun recreatedScreenKeepsMainAlarmAfterQuietWakePreemptionWithDifferentId() {
+        val (monitor, oldScreen) = openQuietWakeScreen(alarmId = 784L)
+        var currentScreen: Activity = oldScreen
+        try {
+            startMainAlarm(id = 785L, label = "Поздний будильник", hour = 8, minute = 30)
+            waitFor("different alarm preempts quiet wake") {
+                AlarmService.currentAlarmId == 785L && AlarmService.activeAlarm.value?.alarmId == 785L
+            }
+            waitForText("Поздний будильник")
+            assertSameScreenStaysResumed(oldScreen, "Different alarm preemption")
+
+            // Recreation must stay on the live main alarm session even though
+            // the activity's last intent still belongs to the quiet-wake alarm.
+            instrumentation.runOnMainSync { oldScreen.recreate() }
+            waitFor("recreated alarm screen") {
+                resumedAlarmScreens().any { it !== oldScreen }
+            }
+            val recreated = resumedAlarmScreens().first { it !== oldScreen }
+            currentScreen = recreated
+            waitForText("Поздний будильник")
+            compose.waitForIdle()
+            compose.onNodeWithText("Поздний будильник").assertIsDisplayed()
+            compose.onNodeWithText("08:30").assertIsDisplayed()
+            compose.onNodeWithText("Выключить").assertIsDisplayed()
+            compose.onNodeWithText("Отложить на 10 мин").assertIsDisplayed()
+            compose.onNodeWithText("Остановить звук").assertDoesNotExist()
+            assertTrue(AlarmService.isRunning)
+            assertEquals(785L, AlarmService.currentAlarmId)
+        } finally {
+            instrumentation.runOnMainSync {
+                if (!currentScreen.isFinishing) currentScreen.finish()
+                if (!oldScreen.isFinishing) oldScreen.finish()
+            }
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test
+    fun externalStopFinishesOpenAlarmScreen() {
+        val (monitor, screen) = openQuietWakeScreen(alarmId = 786L)
+        try {
+            // The notification Stop action goes through AlarmActionReceiver,
+            // not through the open screen's own button.
+            context.sendBroadcast(
+                Intent(context, AlarmActionReceiver::class.java)
+                    .setAction(AlarmActionReceiver.ACTION_STOP)
+                    .putExtra("alarmId", 786L),
+            )
+            waitFor("external stop closes the alarm screen") {
+                !AlarmService.isRunning && (screen.isFinishing || screen.isDestroyed)
+            }
+            waitFor("no alarm screen stays resumed") { resumedAlarmScreens().isEmpty() }
+        } finally {
+            instrumentation.runOnMainSync {
+                if (!screen.isFinishing) screen.finish()
+            }
             instrumentation.removeMonitor(monitor)
         }
     }
@@ -217,6 +304,20 @@ class AlarmActiveActivityTest {
             compose.onNodeWithText("08:30").assertIsDisplayed()
             compose.onNodeWithText("Выключить").assertIsDisplayed()
             compose.onNodeWithText("Отложить на 10 мин").assertIsDisplayed()
+            compose.onNodeWithText("Остановить звук").assertDoesNotExist()
+
+            // A stale quiet-wake intent for the preempted alarm must not
+            // overwrite the live main alarm shown on the screen.
+            instrumentation.runOnMainSync {
+                instrumentation.callActivityOnNewIntent(
+                    screen,
+                    alarmIntent(alarmId = 784L, quietWake = true, label = "Тихое пробуждение", hour = 7, minute = 0),
+                )
+            }
+            instrumentation.waitForIdleSync()
+            compose.waitForIdle()
+            compose.onNodeWithText("Поздний будильник").assertIsDisplayed()
+            compose.onNodeWithText("08:30").assertIsDisplayed()
             compose.onNodeWithText("Остановить звук").assertDoesNotExist()
 
             // Stop must target alarm 785, not the old quiet-wake alarm 784.

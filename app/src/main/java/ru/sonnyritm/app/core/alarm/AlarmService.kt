@@ -50,6 +50,8 @@ data class ActiveAlarmSession(
     val snoozeMinutes: Int,
     val scheduleRevision: Long,
     val quietWake: Boolean,
+    /** Auto-stop limit of this session; the screen keeps its wake lock at least this long. */
+    val ringLimitMs: Long,
 )
 
 class AlarmService : Service() {
@@ -403,7 +405,7 @@ class AlarmService : Service() {
                 // A real alarm that beats the self-check ends the check first: its
                 // countdown must never start playback on top of the real alarm.
                 if (testRunning) finishTest(error = AlarmTestEvaluator.ERROR_REAL_ALARM_FIRED)
-                stopRealSession()
+                stopRealSession(clearActiveAlarm = false)
                 beginRealSession(request)
             }
             IncomingAlarmDecision.ENQUEUE -> {
@@ -545,7 +547,7 @@ class AlarmService : Service() {
     }
 
     /** Ends the real session that currently owns the player. */
-    private fun stopRealSession() {
+    private fun stopRealSession(clearActiveAlarm: Boolean = true) {
         val key = currentEventKey
         if (key != null) {
             alarmFireLaunch { transition(key, AlarmFireState.COMPLETED, "Остановлено пользователем или сервисом") }
@@ -555,7 +557,7 @@ class AlarmService : Service() {
         sessionOwner = AlarmSessionOwner.NONE
         currentAlarmId = -1L
         currentStartFull = false
-        releaseSession()
+        releaseSession(clearActiveAlarm)
     }
 
     // ------------------------------------------------------------------
@@ -784,6 +786,7 @@ class AlarmService : Service() {
                 snoozeMinutes = model.snoozeMinutes,
                 scheduleRevision = model.scheduleRevision,
                 quietWake = quietWake,
+                ringLimitMs = ringLimitMs,
             )
         }
         try {
@@ -871,7 +874,12 @@ class AlarmService : Service() {
     // Wake locks, audio focus and playback
     // ------------------------------------------------------------------
 
-    private fun releaseSession() {
+    /**
+     * Releases playback, focus and wake locks. On a direct preemption the
+     * caller keeps the published session until the replacement is ready, so
+     * observers never see a transient "no alarm" while the screen is switching.
+     */
+    private fun releaseSession(clearActiveAlarm: Boolean = true) {
         handler.removeCallbacks(ramp)
         handler.removeCallbacks(autoStop)
         handler.removeCallbacks(testAutoStop)
@@ -894,7 +902,7 @@ class AlarmService : Service() {
         releaseScreenWakeLock()
         sessionOwner = AlarmSessionOwner.NONE
         currentAlarmId = -1L
-        _activeAlarm.value = null
+        if (clearActiveAlarm) _activeAlarm.value = null
     }
 
     private fun acquireWakeLock() {
