@@ -48,6 +48,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".newui"
+            versionNameSuffix = "-newui"
+        }
         release {
             isMinifyEnabled = false
             // Keep the release APK unsigned when no production keystore is
