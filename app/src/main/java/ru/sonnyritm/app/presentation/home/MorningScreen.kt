@@ -148,7 +148,7 @@ fun MorningScreen(
                         Spacer(Modifier.height(14.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             val labels = listOf("Плохо", "Так себе", "Нормально", "Хорошо", "Отлично")
-                            val colors = listOf(Color(0xFFD48A84), AccentText, Color(0xFFD8C27A), Color(0xFF8FB79A), Color(0xFF7FAF8E))
+                            val colors = listOf(Color(0xFFFCA5A5), AccentText, Color(0xFFFDE68A), Color(0xFF86EFAC), Color(0xFF6EE7B7))
                             labels.forEachIndexed { index, label ->
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     IconButton(
