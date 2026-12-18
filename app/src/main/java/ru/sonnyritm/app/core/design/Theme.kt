@@ -1,4 +1,4 @@
-package ru.sonnyritm.app.core.design
+﻿package ru.sonnyritm.app.core.design
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -6,46 +6,59 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-val DeepNavy = Color(0xFF070B1A)
-val NightBlue = Color(0xFF0E1530)
-val CardNavy = Color(0xFF141C38)
-val CardNavyLight = Color(0xFF1B2548)
-val Violet = Color(0xFFA78BFA)
-val VioletSoft = Color(0xFFC4B5FD)
-val Sky = Color(0xFF7DD3FC)
-val Orange = Color(0xFFFDBA74)
-val OrangeDeep = Color(0xFFF59E7B)
-val TextPrimary = Color(0xFFF3F2FF)
-val TextSecondary = Color(0xFFAAB2D0)
-val Success = Color(0xFF86EFAC)
-val Danger = Color(0xFFFCA5A5)
+// Neutral graphite ramp (warm-tinted, dark).
+val DeepNavy = Color(0xFF111314)
+val NightBlue = Color(0xFF16181A)
+val CardNavy = Color(0xFF1C1F22)
+val CardNavyLight = Color(0xFF24282C)
+
+// Single warm accent ("lamp light"). Use AccentText for text on dark surfaces.
+val Accent = Color(0xFFD8A46A)
+val AccentSoft = Color(0xFFE6C79A)
+val AccentText = Color(0xFFE2B883)
+val AccentContainer = Color(0xFF3A2E22)
+
+// Legacy names kept as aliases to reduce churn across screens.
+val Violet = Accent
+val VioletSoft = AccentSoft
+val Sky = Color(0xFF9CA8A3)
+val Orange = AccentText
+val OrangeDeep = Color(0xFFC98F58)
+
+val TextPrimary = Color(0xFFF2EFEB)
+val TextSecondary = Color(0xFFB8B3AB)
+val TextMuted = Color(0xFF7F7B75)
+val Outline = Color(0xFF34383C)
+
+val Success = Color(0xFF8FB79A)
+val Danger = Color(0xFFD48A84)
 
 private val SleepColors = darkColorScheme(
-    primary = Violet,
-    onPrimary = DeepNavy,
-    primaryContainer = Color(0xFF3B2D68),
-    onPrimaryContainer = VioletSoft,
-    secondary = Sky,
-    onSecondary = DeepNavy,
-    secondaryContainer = Color(0xFF173A4A),
-    onSecondaryContainer = Color(0xFFBAE6FD),
-    tertiary = Orange,
-    onTertiary = DeepNavy,
+    primary = Accent,
+    onPrimary = Color(0xFF1A1714),
+    primaryContainer = AccentContainer,
+    onPrimaryContainer = AccentSoft,
+    secondary = AccentSoft,
+    onSecondary = Color(0xFF1A1714),
+    secondaryContainer = Color(0xFF2A2D30),
+    onSecondaryContainer = TextPrimary,
+    tertiary = AccentText,
+    onTertiary = Color(0xFF1A1714),
     background = DeepNavy,
     onBackground = TextPrimary,
     surface = CardNavy,
     onSurface = TextPrimary,
     surfaceVariant = CardNavyLight,
     onSurfaceVariant = TextSecondary,
-    outline = Color(0xFF333D63),
+    outline = Outline,
+    outlineVariant = Color(0xFF2A2E32),
     error = Danger,
-    onError = DeepNavy,
 )
 
 @Composable
 fun SleepRhythmTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) SleepColors else SleepColors,
+        colorScheme = SleepColors,
         typography = SleepTypography,
         content = content,
     )

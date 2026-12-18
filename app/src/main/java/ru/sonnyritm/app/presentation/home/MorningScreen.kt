@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.dp
 import ru.sonnyritm.app.core.design.AppBackground
 import ru.sonnyritm.app.core.design.GlassCard
 import ru.sonnyritm.app.core.design.InfoLine
-import ru.sonnyritm.app.core.design.Orange
+import ru.sonnyritm.app.core.design.AccentText
 import ru.sonnyritm.app.core.design.PrimaryButton
 import ru.sonnyritm.app.core.design.TextPrimary
 import ru.sonnyritm.app.core.design.TextSecondary
@@ -81,9 +81,9 @@ fun MorningScreen(
                 }
             }
             item {
-                GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF2A244C).copy(alpha = 0.92f)) {
+                GlassCard(Modifier.fillMaxWidth()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.WbSunny, null, tint = Orange, modifier = Modifier.size(38.dp))
+                        Icon(Icons.Rounded.WbSunny, null, tint = AccentText, modifier = Modifier.size(38.dp))
                         Spacer(Modifier.height(10.dp))
                         Text(
                             "Сегодня",
@@ -108,7 +108,7 @@ fun MorningScreen(
                             Text(
                                 "Продолжительность сна неизвестна: источник не передал стадии.",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Orange,
+                                color = AccentText,
                                 textAlign = TextAlign.Center,
                             )
                         } else {
@@ -133,7 +133,7 @@ fun MorningScreen(
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Подъём", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                                Text(formatClock(night?.wakeTime), style = MaterialTheme.typography.titleMedium, color = Orange)
+                                Text(formatClock(night?.wakeTime), style = MaterialTheme.typography.titleMedium, color = AccentText)
                             }
                         }
                     }
@@ -148,7 +148,7 @@ fun MorningScreen(
                         Spacer(Modifier.height(14.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             val labels = listOf("Плохо", "Так себе", "Нормально", "Хорошо", "Отлично")
-                            val colors = listOf(Color(0xFFFCA5A5), Orange, Color(0xFFFDE68A), Color(0xFF86EFAC), Color(0xFF6EE7B7))
+                            val colors = listOf(Color(0xFFD48A84), AccentText, Color(0xFFD8C27A), Color(0xFF8FB79A), Color(0xFF7FAF8E))
                             labels.forEachIndexed { index, label ->
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     IconButton(

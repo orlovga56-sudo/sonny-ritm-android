@@ -130,7 +130,7 @@ fun AlarmScreen(
             }
             if (!state.permissions.exactAlarms) {
                 item {
-                    GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF3A2517).copy(alpha = 0.75f)) {
+                    GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF3A2E22)) {
                         Text(
                             "Нет разрешения на точные будильники. Android может сдвинуть время. Разрешите его в профиле → разрешения.",
                             style = MaterialTheme.typography.bodyMedium,

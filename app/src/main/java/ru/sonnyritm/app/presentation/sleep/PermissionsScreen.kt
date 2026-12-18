@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import ru.sonnyritm.app.core.design.AccentText
 import ru.sonnyritm.app.core.design.AppBackground
 import ru.sonnyritm.app.core.design.GlassCard
 import ru.sonnyritm.app.core.design.PrimaryButton
@@ -82,14 +83,14 @@ fun PermissionsScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = TextPrimary)
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "╨Э╨░╨╖╨░╨┤", tint = TextPrimary)
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text("Разрешения", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
+            Text("╨а╨░╨╖╤А╨╡╤И╨╡╨╜╨╕╤П", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Приложению нужны не все доступы сразу. Обязательные отмечены, остальные можно включить позже в настройках.",
+                "╨Я╤А╨╕╨╗╨╛╨╢╨╡╨╜╨╕╤О ╨╜╤Г╨╢╨╜╤Л ╨╜╨╡ ╨▓╤Б╨╡ ╨┤╨╛╤Б╤В╤Г╨┐╤Л ╤Б╤А╨░╨╖╤Г. ╨Ю╨▒╤П╨╖╨░╤В╨╡╨╗╤М╨╜╤Л╨╡ ╨╛╤В╨╝╨╡╤З╨╡╨╜╤Л, ╨╛╤Б╤В╨░╨╗╤М╨╜╤Л╨╡ ╨╝╨╛╨╢╨╜╨╛ ╨▓╨║╨╗╤О╤З╨╕╤В╤М ╨┐╨╛╨╖╨╢╨╡ ╨▓ ╨╜╨░╤Б╤В╤А╨╛╨╣╨║╨░╤Е.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
@@ -99,16 +100,16 @@ fun PermissionsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     PermissionTitle(
                         Icons.Rounded.QueryStats,
-                        "Статистика использования телефона",
-                        "Обязательно для автоматической оценки сна",
+                        "╨б╤В╨░╤В╨╕╤Б╤В╨╕╨║╨░ ╨╕╤Б╨┐╨╛╨╗╤М╨╖╨╛╨▓╨░╨╜╨╕╤П ╤В╨╡╨╗╨╡╤Д╨╛╨╜╨░",
+                        "╨Ю╨▒╤П╨╖╨░╤В╨╡╨╗╤М╨╜╨╛ ╨┤╨╗╤П ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╛╨╣ ╨╛╤Ж╨╡╨╜╨║╨╕ ╤Б╨╜╨░",
                         state.permissions.usageAccess,
                     )
                     Text(
-                        "Разреши доступ к статистике использования телефона, чтобы Сонный Ритм мог автоматически оценивать время ночного отдыха. Приложение читает только события включения и выключения экрана.",
+                        "╨а╨░╨╖╤А╨╡╤И╨╕ ╨┤╨╛╤Б╤В╤Г╨┐ ╨║ ╤Б╤В╨░╤В╨╕╤Б╤В╨╕╨║╨╡ ╨╕╤Б╨┐╨╛╨╗╤М╨╖╨╛╨▓╨░╨╜╨╕╤П ╤В╨╡╨╗╨╡╤Д╨╛╨╜╨░, ╤З╤В╨╛╨▒╤Л ╨б╨╛╨╜╨╜╤Л╨╣ ╨а╨╕╤В╨╝ ╨╝╨╛╨│ ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╕ ╨╛╤Ж╨╡╨╜╨╕╨▓╨░╤В╤М ╨▓╤А╨╡╨╝╤П ╨╜╨╛╤З╨╜╨╛╨│╨╛ ╨╛╤В╨┤╤Л╤Е╨░. ╨Я╤А╨╕╨╗╨╛╨╢╨╡╨╜╨╕╨╡ ╤З╨╕╤В╨░╨╡╤В ╤В╨╛╨╗╤М╨║╨╛ ╤Б╨╛╨▒╤Л╤В╨╕╤П ╨▓╨║╨╗╤О╤З╨╡╨╜╨╕╤П ╨╕ ╨▓╤Л╨║╨╗╤О╤З╨╡╨╜╨╕╤П ╤Н╨║╤А╨░╨╜╨░.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                     )
-                    SecondaryButton("Открыть настройки доступа", Modifier.fillMaxWidth()) {
+                    SecondaryButton("╨Ю╤В╨║╤А╤Л╤В╤М ╨╜╨░╤Б╤В╤А╨╛╨╣╨║╨╕ ╨┤╨╛╤Б╤В╤Г╨┐╨░", Modifier.fillMaxWidth()) {
                         runCatching { context.startActivity(PermissionHelper.usageAccessIntent(context)) }
                     }
                 }
@@ -119,16 +120,16 @@ fun PermissionsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     PermissionTitle(
                         Icons.Rounded.Alarm,
-                        "Точный будильник",
-                        "Обязательно для срабатывания в заданное время",
+                        "╨в╨╛╤З╨╜╤Л╨╣ ╨▒╤Г╨┤╨╕╨╗╤М╨╜╨╕╨║",
+                        "╨Ю╨▒╤П╨╖╨░╤В╨╡╨╗╤М╨╜╨╛ ╨┤╨╗╤П ╤Б╤А╨░╨▒╨░╤В╤Л╨▓╨░╨╜╨╕╤П ╨▓ ╨╖╨░╨┤╨░╨╜╨╜╨╛╨╡ ╨▓╤А╨╡╨╝╤П",
                         state.permissions.exactAlarms,
                     )
                     Text(
-                        "Android 12+ требует отдельное разрешение на точные будильники. Без него время может сдвинуться системой.",
+                        "Android 12+ ╤В╤А╨╡╨▒╤Г╨╡╤В ╨╛╤В╨┤╨╡╨╗╤М╨╜╨╛╨╡ ╤А╨░╨╖╤А╨╡╤И╨╡╨╜╨╕╨╡ ╨╜╨░ ╤В╨╛╤З╨╜╤Л╨╡ ╨▒╤Г╨┤╨╕╨╗╤М╨╜╨╕╨║╨╕. ╨С╨╡╨╖ ╨╜╨╡╨│╨╛ ╨▓╤А╨╡╨╝╤П ╨╝╨╛╨╢╨╡╤В ╤Б╨┤╨▓╨╕╨╜╤Г╤В╤М╤Б╤П ╤Б╨╕╤Б╤В╨╡╨╝╨╛╨╣.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                     )
-                    SecondaryButton("Разрешить точные будильники", Modifier.fillMaxWidth()) {
+                    SecondaryButton("╨а╨░╨╖╤А╨╡╤И╨╕╤В╤М ╤В╨╛╤З╨╜╤Л╨╡ ╨▒╤Г╨┤╨╕╨╗╤М╨╜╨╕╨║╨╕", Modifier.fillMaxWidth()) {
                         runCatching { context.startActivity(PermissionHelper.exactAlarmIntent(context)) }
                     }
                 }
@@ -139,11 +140,11 @@ fun PermissionsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     PermissionTitle(
                         Icons.Rounded.Notifications,
-                        "Уведомления",
-                        "Нужны для экрана будильника и итогов ночи",
+                        "╨г╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╤П",
+                        "╨Э╤Г╨╢╨╜╤Л ╨┤╨╗╤П ╤Н╨║╤А╨░╨╜╨░ ╨▒╤Г╨┤╨╕╨╗╤М╨╜╨╕╨║╨░ ╨╕ ╨╕╤В╨╛╨│╨╛╨▓ ╨╜╨╛╤З╨╕",
                         state.permissions.notifications,
                     )
-                    SecondaryButton("Разрешить уведомления", Modifier.fillMaxWidth()) {
+                    SecondaryButton("╨а╨░╨╖╤А╨╡╤И╨╕╤В╤М ╤Г╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╤П", Modifier.fillMaxWidth()) {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
@@ -159,16 +160,16 @@ fun PermissionsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         PermissionTitle(
                             Icons.Rounded.Fullscreen,
-                            "Экран будильника поверх блокировки",
-                            "Нужно, чтобы будильник сам зажигал экран",
+                            "╨н╨║╤А╨░╨╜ ╨▒╤Г╨┤╨╕╨╗╤М╨╜╨╕╨║╨░ ╨┐╨╛╨▓╨╡╤А╤Е ╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨║╨╕",
+                            "╨Э╤Г╨╢╨╜╨╛, ╤З╤В╨╛╨▒╤Л ╨▒╤Г╨┤╨╕╨╗╤М╨╜╨╕╨║ ╤Б╨░╨╝ ╨╖╨░╨╢╨╕╨│╨░╨╗ ╤Н╨║╤А╨░╨╜",
                             state.permissions.fullScreenIntent,
                         )
                         Text(
-                            "Android 14+ может не открывать полноэкранный будильник без отдельного доступа. Без него сигнал и экран работают, но поверх блокировки может появиться только уведомление.",
+                            "Android 14+ ╨╝╨╛╨╢╨╡╤В ╨╜╨╡ ╨╛╤В╨║╤А╤Л╨▓╨░╤В╤М ╨┐╨╛╨╗╨╜╨╛╤Н╨║╤А╨░╨╜╨╜╤Л╨╣ ╨▒╤Г╨┤╨╕╨╗╤М╨╜╨╕╨║ ╨▒╨╡╨╖ ╨╛╤В╨┤╨╡╨╗╤М╨╜╨╛╨│╨╛ ╨┤╨╛╤Б╤В╤Г╨┐╨░. ╨С╨╡╨╖ ╨╜╨╡╨│╨╛ ╤Б╨╕╨│╨╜╨░╨╗ ╨╕ ╤Н╨║╤А╨░╨╜ ╤А╨░╨▒╨╛╤В╨░╤О╤В, ╨╜╨╛ ╨┐╨╛╨▓╨╡╤А╤Е ╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨║╨╕ ╨╝╨╛╨╢╨╡╤В ╨┐╨╛╤П╨▓╨╕╤В╤М╤Б╤П ╤В╨╛╨╗╤М╨║╨╛ ╤Г╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╨╡.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary,
                         )
-                        SecondaryButton("Разрешить экран будильника", Modifier.fillMaxWidth()) {
+                        SecondaryButton("╨а╨░╨╖╤А╨╡╤И╨╕╤В╤М ╤Н╨║╤А╨░╨╜ ╨▒╤Г╨┤╨╕╨╗╤М╨╜╨╕╨║╨░", Modifier.fillMaxWidth()) {
                             runCatching { context.startActivity(PermissionHelper.fullScreenIntentIntent(context)) }
                         }
                     }
@@ -184,7 +185,7 @@ fun PermissionsScreen(
                         Column(Modifier.weight(1f)) {
                             Text("Health Connect", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             Text(
-                                "Необязательно. Импорт сна только если источник действительно содержит данные.",
+                                "╨Э╨╡╨╛╨▒╤П╨╖╨░╤В╨╡╨╗╤М╨╜╨╛. ╨Ш╨╝╨┐╨╛╤А╤В ╤Б╨╜╨░ ╤В╨╛╨╗╤М╨║╨╛ ╨╡╤Б╨╗╨╕ ╨╕╤Б╤В╨╛╤З╨╜╨╕╨║ ╨┤╨╡╨╣╤Б╤В╨▓╨╕╤В╨╡╨╗╤М╨╜╨╛ ╤Б╨╛╨┤╨╡╤А╨╢╨╕╤В ╨┤╨░╨╜╨╜╤Л╨╡.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextSecondary,
                             )
@@ -192,17 +193,17 @@ fun PermissionsScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Настроить можно позже в профиле.",
+                        "╨Э╨░╤Б╤В╤А╨╛╨╕╤В╤М ╨╝╨╛╨╢╨╜╨╛ ╨┐╨╛╨╖╨╢╨╡ ╨▓ ╨┐╤А╨╛╤Д╨╕╨╗╨╡.",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextSecondary,
                     )
                 }
             }
             Spacer(Modifier.height(22.dp))
-            PrimaryButton("Продолжить", Modifier.fillMaxWidth(), onClick = onContinue)
+            PrimaryButton("╨Я╤А╨╛╨┤╨╛╨╗╨╢╨╕╤В╤М", Modifier.fillMaxWidth(), onClick = onContinue)
             Spacer(Modifier.height(12.dp))
             Text(
-                "Если доступ к статистике не предоставлен, приложение предложит ручной режим и не будет показывать вымышленные автоматические измерения.",
+                "╨Х╤Б╨╗╨╕ ╨┤╨╛╤Б╤В╤Г╨┐ ╨║ ╤Б╤В╨░╤В╨╕╤Б╤В╨╕╨║╨╡ ╨╜╨╡ ╨┐╤А╨╡╨┤╨╛╤Б╤В╨░╨▓╨╗╨╡╨╜, ╨┐╤А╨╕╨╗╨╛╨╢╨╡╨╜╨╕╨╡ ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╕╤В ╤А╤Г╤З╨╜╨╛╨╣ ╤А╨╡╨╢╨╕╨╝ ╨╕ ╨╜╨╡ ╨▒╤Г╨┤╨╡╤В ╨┐╨╛╨║╨░╨╖╤Л╨▓╨░╤В╤М ╨▓╤Л╨╝╤Л╤И╨╗╨╡╨╜╨╜╤Л╨╡ ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╕╨╡ ╨╕╨╖╨╝╨╡╤А╨╡╨╜╨╕╤П.",
                 style = MaterialTheme.typography.labelMedium,
                 color = TextSecondary,
             )
@@ -227,8 +228,8 @@ private fun PermissionTitle(
         }
         Icon(
             if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-            contentDescription = if (granted) "Разрешено" else "Не разрешено",
-            tint = if (granted) Success else Color(0xFFFDBA74),
+            contentDescription = if (granted) "╨а╨░╨╖╤А╨╡╤И╨╡╨╜╨╛" else "╨Э╨╡ ╤А╨░╨╖╤А╨╡╤И╨╡╨╜╨╛",
+            tint = if (granted) Success else AccentText,
         )
     }
 }

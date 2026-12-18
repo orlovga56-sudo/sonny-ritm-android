@@ -61,6 +61,7 @@ import ru.sonnyritm.app.core.design.SectionTitle
 import ru.sonnyritm.app.core.design.Sky
 import ru.sonnyritm.app.core.design.TextPrimary
 import ru.sonnyritm.app.core.design.TextSecondary
+import ru.sonnyritm.app.core.design.CardNavy
 import ru.sonnyritm.app.core.design.Violet
 import ru.sonnyritm.app.core.design.formatClock
 import ru.sonnyritm.app.core.design.formatDate
@@ -445,7 +446,7 @@ fun SleepScreen(
             }
 
             item {
-                GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF201C40).copy(alpha = 0.9f)) {
+                GlassCard(Modifier.fillMaxWidth(), color = CardNavy) {
                     Column {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             SectionTitle("Ручной режим")

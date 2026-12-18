@@ -37,8 +37,10 @@ import androidx.compose.ui.unit.dp
 import ru.sonnyritm.app.core.design.AppBackground
 import ru.sonnyritm.app.core.design.EmptyState
 import ru.sonnyritm.app.core.design.GlassCard
+import ru.sonnyritm.app.core.design.AccentText
 import ru.sonnyritm.app.core.design.Orange
 import ru.sonnyritm.app.core.design.Sky
+import ru.sonnyritm.app.core.design.Success
 import ru.sonnyritm.app.core.design.TextPrimary
 import ru.sonnyritm.app.core.design.TextSecondary
 import ru.sonnyritm.app.core.design.Violet
@@ -101,8 +103,8 @@ private fun RecommendationCard(rec: Recommendation) {
         Recommendation.Kind.RHYTHM -> Violet
         Recommendation.Kind.SCREEN -> Sky
         Recommendation.Kind.EVENING -> Orange
-        Recommendation.Kind.MORNING -> Color(0xFFFFD166)
-        Recommendation.Kind.COMFORT -> Color(0xFF86EFAC)
+        Recommendation.Kind.MORNING -> AccentText
+        Recommendation.Kind.COMFORT -> Success
     }
     GlassCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.Top) {

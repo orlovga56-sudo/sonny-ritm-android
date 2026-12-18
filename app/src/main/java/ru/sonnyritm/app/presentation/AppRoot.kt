@@ -30,10 +30,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import ru.sonnyritm.app.core.design.AccentText
+import ru.sonnyritm.app.core.design.CardNavyLight
 import ru.sonnyritm.app.core.design.DeepNavy
 import ru.sonnyritm.app.core.design.NightBlue
-import ru.sonnyritm.app.core.design.TextSecondary
-import ru.sonnyritm.app.core.design.Violet
+import ru.sonnyritm.app.core.design.TextMuted
 import ru.sonnyritm.app.presentation.alarm.AlarmScreen
 import ru.sonnyritm.app.presentation.analytics.AnalyticsScreen
 import ru.sonnyritm.app.presentation.history.HistoryScreen
@@ -99,7 +100,7 @@ fun AppRoot(viewModel: MainViewModel, state: AppUiState) {
         bottomBar = {
             if (showBottom) {
                 NavigationBar(
-                    containerColor = NightBlue.copy(alpha = 0.98f),
+                    containerColor = NightBlue,
                     tonalElevation = 0.dp,
                 ) {
                     bottomItems.forEach { item ->
@@ -115,11 +116,11 @@ fun AppRoot(viewModel: MainViewModel, state: AppUiState) {
                             icon = { Icon(item.icon, contentDescription = item.label) },
                             label = { Text(item.label, style = MaterialTheme.typography.labelMedium) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = DeepNavy,
-                                selectedTextColor = Violet,
-                                indicatorColor = Violet,
-                                unselectedIconColor = TextSecondary,
-                                unselectedTextColor = TextSecondary,
+                                selectedIconColor = AccentText,
+                                selectedTextColor = AccentText,
+                                indicatorColor = CardNavyLight,
+                                unselectedIconColor = TextMuted,
+                                unselectedTextColor = TextMuted,
                             ),
                         )
                     }

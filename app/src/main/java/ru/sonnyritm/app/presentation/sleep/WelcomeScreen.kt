@@ -13,15 +13,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.QueryStats
-import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,20 +30,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import ru.sonnyritm.app.core.design.Accent
+import ru.sonnyritm.app.core.design.AccentText
 import ru.sonnyritm.app.core.design.AppBackground
-import ru.sonnyritm.app.core.design.DeepNavy
-import ru.sonnyritm.app.core.design.GlassCard
-import ru.sonnyritm.app.core.design.Orange
+import ru.sonnyritm.app.core.design.CardNavy
+import ru.sonnyritm.app.core.design.CardNavyLight
+import ru.sonnyritm.app.core.design.Outline
 import ru.sonnyritm.app.core.design.PrimaryButton
-import ru.sonnyritm.app.core.design.Sky
+import ru.sonnyritm.app.core.design.TextMuted
 import ru.sonnyritm.app.core.design.TextPrimary
 import ru.sonnyritm.app.core.design.TextSecondary
-import ru.sonnyritm.app.core.design.Violet
 
 @Composable
 fun WelcomeScreen(onStart: () -> Unit) {
@@ -51,125 +56,131 @@ fun WelcomeScreen(onStart: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 24.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Violet.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Bedtime, null, tint = Violet, modifier = Modifier.size(20.dp))
-                }
-                Spacer(Modifier.size(10.dp))
-                Text("СОННЫЙ РИТМ", style = MaterialTheme.typography.labelMedium, color = TextSecondary, fontWeight = FontWeight.Bold)
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier
-                        .size(240.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(Violet.copy(alpha = 0.30f), Sky.copy(alpha = 0.10f), Color.Transparent)
-                            )
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(Modifier.size(190.dp)) {
-                        drawCircle(
-                            color = Color(0xFFC4B5FD).copy(alpha = 0.16f),
-                            radius = size.minDimension * 0.44f,
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFFC4B5FD), Color(0xFF7C6FD0)),
-                                center = Offset(size.width * 0.38f, size.height * 0.35f),
-                                radius = size.minDimension * 0.36f,
-                            ),
-                            radius = size.minDimension * 0.26f,
-                            center = Offset(size.width * 0.42f, size.height * 0.40f),
-                        )
-                        drawCircle(
-                            color = Color(0xFF0B1026),
-                            radius = size.minDimension * 0.23f,
-                            center = Offset(size.width * 0.55f, size.height * 0.33f),
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(listOf(Orange, Orange.copy(alpha = 0f))),
-                            radius = size.minDimension * 0.14f,
-                            center = Offset(size.width * 0.72f, size.height * 0.68f),
-                        )
-                        drawCircle(
-                            color = Orange,
-                            radius = size.minDimension * 0.075f,
-                            center = Offset(size.width * 0.72f, size.height * 0.68f),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(30.dp))
-                Text(
-                    "Сонный Ритм",
-                    style = MaterialTheme.typography.displayLarge,
-                    color = TextPrimary,
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Просыпайся мягче.\nНачинай день лучше.",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = TextSecondary,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-                Spacer(Modifier.height(26.dp))
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        FeatureRow(Icons.Rounded.QueryStats, "Автоматическая оценка", "По событиям экрана, без ручной кнопки каждую ночь")
-                        FeatureRow(Icons.Rounded.Alarm, "Надёжный будильник", "AlarmManager, повтор, рассвет и постепенная громкость")
-                        FeatureRow(Icons.Rounded.AutoAwesome, "Бережные рекомендации", "Без медицинских обещаний и без слежки")
-                    }
-                }
-            }
-
-            Column {
-                PrimaryButton(
-                    text = "Начать",
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = Icons.Rounded.ArrowForward,
-                    onClick = onStart,
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "Данные остаются на устройстве. Доступ к статистике использования предоставляется вами в настройках Android.",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            Spacer(Modifier.height(24.dp))
+            Text(
+                "Сонный ритм",
+                style = MaterialTheme.typography.labelLarge,
+                color = TextSecondary,
+            )
+            Spacer(Modifier.height(32.dp))
+            SleepWindowIllustration(modifier = Modifier.fillMaxWidth().height(220.dp))
+            Spacer(Modifier.height(32.dp))
+            Text(
+                "Режим сна,\nкоторый держится",
+                style = MaterialTheme.typography.displayMedium,
+                color = TextPrimary,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Отслеживайте сон, ставьте мягкий будильник и смотрите, как меняется ваш ритм изо дня в день.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = TextSecondary,
+            )
+            Spacer(Modifier.height(32.dp))
+            FeatureRow(Icons.Rounded.QueryStats, "Автоматический учёт сна по экрану телефона")
+            Spacer(Modifier.height(12.dp))
+            FeatureRow(Icons.Rounded.Alarm, "Будильник в выбранное время и мягкое пробуждение")
+            Spacer(Modifier.height(12.dp))
+            FeatureRow(Icons.Rounded.Bedtime, "Понятная история и статистика по ночам")
+            Spacer(Modifier.height(12.dp))
+            FeatureRow(Icons.Rounded.AutoAwesome, "Спокойные рекомендации по режиму")
+            Spacer(Modifier.height(36.dp))
+            PrimaryButton("Начать", Modifier.fillMaxWidth(), onClick = onStart)
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
-private fun FeatureRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, text: String) {
+private fun SleepWindowIllustration(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(CardNavy)
+    ) {
+        Canvas(Modifier.fillMaxSize().padding(24.dp)) {
+            val w = size.width
+            val h = size.height
+            val trackLeft = w * 0.12f
+            val trackRight = w * 0.88f
+            val trackW = trackRight - trackLeft
+            val midY = h * 0.52f
+
+            // Night window track
+            drawRoundRect(
+                color = CardNavyLight,
+                topLeft = Offset(trackLeft, midY - 18.dp.toPx()),
+                size = Size(trackW, 36.dp.toPx()),
+                cornerRadius = CornerRadius(18.dp.toPx()),
+            )
+            // Sleep window (23:00 -> 07:00 representation)
+            val windowLeft = trackLeft + trackW * 0.08f
+            val windowRight = trackLeft + trackW * 0.72f
+            drawRoundRect(
+                color = Accent.copy(alpha = 0.18f),
+                topLeft = Offset(windowLeft, midY - 18.dp.toPx()),
+                size = Size(windowRight - windowLeft, 36.dp.toPx()),
+                cornerRadius = CornerRadius(18.dp.toPx()),
+            )
+            drawRoundRect(
+                color = Accent.copy(alpha = 0.55f),
+                topLeft = Offset(windowLeft, midY - 18.dp.toPx()),
+                size = Size(windowRight - windowLeft, 36.dp.toPx()),
+                cornerRadius = CornerRadius(18.dp.toPx()),
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            // Bedtime marker
+            drawCircle(color = AccentText, radius = 5.dp.toPx(), center = Offset(windowLeft, midY))
+            // Wake marker
+            drawCircle(color = Accent, radius = 6.dp.toPx(), center = Offset(windowRight, midY))
+            drawCircle(color = Color(0xFF1A1714), radius = 2.5.dp.toPx(), center = Offset(windowRight, midY))
+
+            // Labels positions
+            drawLine(
+                color = Outline,
+                start = Offset(trackLeft, midY + 34.dp.toPx()),
+                end = Offset(trackRight, midY + 34.dp.toPx()),
+                strokeWidth = 1.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+        }
+        // Overlay labels
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 32.dp).align(Alignment.BottomCenter).padding(bottom = 20.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("23:00", style = MaterialTheme.typography.labelMedium, color = TextMuted)
+            Text("окно сна", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+            Text("07:00", style = MaterialTheme.typography.labelMedium, color = TextMuted)
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 20.dp).align(Alignment.TopStart),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(AccentText))
+            Spacer(Modifier.width(8.dp))
+            Text("Отбой", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+            Spacer(Modifier.width(16.dp))
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(Accent))
+            Spacer(Modifier.width(8.dp))
+            Text("Подъём", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun FeatureRow(icon: ImageVector, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(Violet.copy(alpha = 0.13f)),
+            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(CardNavyLight),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = Violet, modifier = Modifier.size(21.dp))
+            Icon(icon, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
         }
-        Spacer(Modifier.size(12.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        }
+        Spacer(Modifier.width(12.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
     }
 }

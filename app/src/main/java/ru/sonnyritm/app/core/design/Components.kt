@@ -27,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -36,87 +35,67 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-val RuLocale: Locale = Locale("ru", "RU")
+private val RuLocale: Locale = Locale.forLanguageTag("ru")
 
 @Composable
-fun AppBackground(content: @Composable () -> Unit) {
+fun AppBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF060917), Color(0xFF0B1230), Color(0xFF090D20))
-                )
-            )
+            .background(DeepNavy),
     ) {
-        Box(
-            Modifier
-                .size(280.dp)
-                .align(Alignment.TopEnd)
-                .padding(top = 0.dp)
-                .background(
-                    Brush.radialGradient(listOf(Violet.copy(alpha = 0.20f), Color.Transparent)),
-                    CircleShape,
-                )
-        )
-        Box(
-            Modifier
-                .size(220.dp)
-                .align(Alignment.BottomStart)
-                .background(
-                    Brush.radialGradient(listOf(Sky.copy(alpha = 0.10f), Color.Transparent)),
-                    CircleShape,
-                )
-        )
         content()
+    }
+}
+
+@Composable
+fun ScreenHeader(title: String, subtitle: String? = null, trailing: @Composable (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
+            if (subtitle != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(12.dp))
+            trailing()
+        }
+    }
+}
+
+@Composable
+fun SectionTitle(title: String, subtitle: String? = null) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+        if (subtitle != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        }
     }
 }
 
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    color: Color = CardNavy.copy(alpha = 0.88f),
+    color: Color = CardNavy,
     content: @Composable () -> Unit,
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(16.dp),
         color = color,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+        border = BorderStroke(1.dp, Outline.copy(alpha = 0.7f)),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
-        Box(Modifier.padding(18.dp)) { content() }
-    }
-}
-
-@Composable
-fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        modifier = modifier,
-        style = MaterialTheme.typography.titleLarge,
-        color = TextPrimary,
-    )
-}
-
-@Composable
-fun ScreenHeader(title: String, subtitle: String? = null, trailing: (@Composable () -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
-            if (subtitle != null) {
-                Spacer(Modifier.height(4.dp))
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            }
-        }
-        trailing?.invoke()
+        Box(Modifier.padding(20.dp)) { content() }
     }
 }
 
@@ -124,27 +103,28 @@ fun ScreenHeader(title: String, subtitle: String? = null, trailing: (@Composable
 fun PrimaryButton(
     text: String,
     modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
     Button(
-        modifier = modifier.height(52.dp),
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
+        modifier = modifier.height(52.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = Violet,
-            contentColor = DeepNavy,
-            disabledContainerColor = Violet.copy(alpha = 0.25f),
-            disabledContentColor = DeepNavy.copy(alpha = 0.5f),
+            containerColor = Accent,
+            contentColor = Color(0xFF1A1714),
+            disabledContainerColor = CardNavyLight,
+            disabledContentColor = TextMuted,
         ),
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(text, style = MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -152,35 +132,41 @@ fun PrimaryButton(
 fun SecondaryButton(
     text: String,
     modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
     OutlinedButton(
-        modifier = modifier.height(50.dp),
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        modifier = modifier.height(48.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Outline),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(text, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
 @Composable
-fun Pill(text: String, color: Color = Violet) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(100.dp))
-            .background(color.copy(alpha = 0.14f))
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-    ) {
-        Text(text, color = color, style = MaterialTheme.typography.labelMedium)
+fun StatValue(label: String, value: String, modifier: Modifier = Modifier, color: Color = TextPrimary) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            value,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontWeight = FontWeight.Normal,
+                fontSize = 28.sp,
+                letterSpacing = 0.sp,
+                fontFeatureSettings = "tnum",
+            ),
+            color = color,
+        )
     }
 }
 
@@ -190,12 +176,12 @@ fun MetricTile(
     value: String,
     hint: String? = null,
     modifier: Modifier = Modifier,
-    accent: Color = Sky,
+    accent: Color = AccentText,
 ) {
     GlassCard(modifier) {
         Column {
             Text(label, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(8.dp))
             Text(value, style = MaterialTheme.typography.headlineMedium, color = accent)
             if (hint != null) {
                 Spacer(Modifier.height(4.dp))
@@ -206,18 +192,47 @@ fun MetricTile(
 }
 
 @Composable
-fun EmptyState(title: String, text: String, icon: ImageVector? = null) {
+fun InfoLine(label: String, value: String, valueColor: Color = TextPrimary) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            color = valueColor,
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
+@Composable
+fun Pill(text: String, tint: Color = AccentText, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(tint.copy(alpha = 0.10f))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelMedium, color = tint)
+    }
+}
+
+@Composable
+fun EmptyState(title: String, text: String, icon: ImageVector) {
     GlassCard(Modifier.fillMaxWidth()) {
         Column(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (icon != null) {
-                Icon(icon, contentDescription = null, tint = Violet, modifier = Modifier.size(38.dp))
-                Spacer(Modifier.height(12.dp))
+            Box(
+                Modifier.size(52.dp).clip(CircleShape).background(CardNavyLight),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(24.dp))
             }
+            Spacer(Modifier.height(16.dp))
             Text(title, style = MaterialTheme.typography.titleLarge, color = TextPrimary, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Text(text, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, textAlign = TextAlign.Center)
         }
     }
@@ -226,56 +241,55 @@ fun EmptyState(title: String, text: String, icon: ImageVector? = null) {
 @Composable
 fun SettingRow(
     title: String,
-    subtitle: String? = null,
-    icon: ImageVector? = null,
-    trailing: @Composable () -> Unit = {},
+    subtitle: String,
+    icon: ImageVector,
     onClick: (() -> Unit)? = null,
+    trailing: @Composable (() -> Unit)? = null,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .then(
-                if (onClick != null) Modifier
-                    .clickable { onClick() }
-                    .background(Color.White.copy(alpha = 0.035f))
-                    .padding(horizontal = 4.dp) else Modifier
-            )
-            .padding(vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Violet.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = Violet, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(12.dp))
+    val modifier = if (onClick != null) {
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 10.dp)
+    } else {
+        Modifier.fillMaxWidth().padding(vertical = 10.dp)
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(CardNavyLight),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
         }
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            }
+            Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
         }
-        trailing()
+        if (trailing != null) {
+            Spacer(Modifier.width(12.dp))
+            trailing()
+        }
     }
 }
 
 fun formatMinutes(total: Int?): String {
     if (total == null || total <= 0) return "—"
-    return "%d ч %02d мин".format(total / 60, total % 60)
+    val h = total / 60
+    val m = total % 60
+    return when {
+        h <= 0 -> "$m мин"
+        m == 0 -> "$h ч"
+        else -> "$h ч $m мин"
+    }
 }
 
+fun formatClock(time: LocalTime?): String =
+    time?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"
+
 fun formatClock(instant: Instant?, zone: ZoneId = ZoneId.systemDefault()): String =
-    instant?.atZone(zone)?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"
+    instant?.atZone(zone)?.toLocalTime()?.let { formatClock(it) } ?: "—"
 
 fun formatDate(date: LocalDate): String =
-    date.format(DateTimeFormatter.ofPattern("d MMMM, EEEE", RuLocale))
+    date.format(DateTimeFormatter.ofPattern("d MMMM", RuLocale))
 
 fun formatShortDate(date: LocalDate): String =
     date.format(DateTimeFormatter.ofPattern("d MMM", RuLocale))
@@ -284,38 +298,4 @@ fun formatTimeOfDay(minutes: Int?): String {
     if (minutes == null) return "—"
     val m = ((minutes % (24 * 60)) + 24 * 60) % (24 * 60)
     return "%02d:%02d".format(m / 60, m % 60)
-}
-
-@Composable
-fun InfoLine(label: String, value: String, valueColor: Color = TextPrimary) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        Text(value, style = MaterialTheme.typography.bodyMedium, color = valueColor, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-fun VerticalGradientDivider() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(Color.Transparent, Violet.copy(alpha = 0.25f), Color.Transparent)
-                )
-            )
-    )
-}
-
-@Composable
-fun LargeTime(text: String, modifier: Modifier = Modifier, size: Int = 72) {
-    Text(
-        text = text,
-        modifier = modifier,
-        fontSize = size.sp,
-        fontWeight = FontWeight.Light,
-        color = TextPrimary,
-        letterSpacing = (-2).sp,
-    )
 }
